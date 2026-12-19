@@ -1,0 +1,67 @@
+import { eq } from "drizzle-orm";
+import { hashPassword } from "../auth/password.ts";
+import type { Db } from "../db/client.ts";
+import { employees } from "../db/schema.ts";
+import { ApiError, validationError } from "../errors.ts";
+
+export type Employee = typeof employees.$inferSelect;
+
+export function parseUsername(value: unknown) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9._-]{3,32}$/.test(value)) {
+    throw validationError(
+      "username must be 3-32 characters: Latin letters, digits, '.', '_' or '-'",
+    );
+  }
+  return normalizeUsername(value);
+}
+
+export function parsePassword(value: unknown) {
+  // Counts characters, not UTF-16 units.
+  const length = typeof value === "string" ? [...value].length : 0;
+  if (typeof value !== "string" || length < 12 || length > 128) {
+    throw validationError("password must be 12-128 characters");
+  }
+  return value;
+}
+
+function normalizeUsername(username: string) {
+  // Only Latin letters: toLowerCase() on the whole string would also turn some
+  // other characters into Latin ones.
+  return username.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+}
+
+export function findEmployeeByUsername(db: Db, username: string) {
+  return db
+    .select()
+    .from(employees)
+    .where(eq(employees.username, normalizeUsername(username)))
+    .get();
+}
+
+/** Takes a username and password that have already been parsed. */
+export async function createEmployee(
+  db: Db,
+  input: { username: string; password: string; role: Employee["role"] },
+) {
+  const passwordHash = await hashPassword(input.password);
+  const employee = db
+    .insert(employees)
+    .values({
+      username: input.username,
+      passwordHash,
+      role: input.role,
+      createdAt: new Date(),
+    })
+    .onConflictDoNothing({ target: employees.username })
+    .returning()
+    .get();
+  if (!employee) {
+    throw new ApiError(409, "USERNAME_TAKEN", "This username is taken");
+  }
+  return employee;
+}
+
+/** The employee as responses show them, without the password hash. */
+export function toEmployeeBody({ id, username, role }: Employee) {
+  return { id, username, role };
+}

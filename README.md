@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory tracking API for a small shop. This is the project skeleton: it has a database connection and a health check, and no business logic yet.
+Inventory tracking API for a small shop. Employees can sign in. There are no stock endpoints yet.
 
 Stack: TypeScript, Express, Drizzle ORM, SQLite.
 
@@ -10,22 +10,45 @@ Requires Node.js 26 or newer.
 
 ```sh
 npm install
+npm run admin:create
 npm run dev
 ```
+
+`npm run admin:create` asks for the username and password of the first admin. There is no default admin and no public registration.
 
 `GET http://localhost:3000/health` responds `200 {"status":"ok"}`, or `503 {"status":"error"}` when the database is unavailable.
 
 ## Commands
 
-| Command               | Purpose                                      |
-| --------------------- | -------------------------------------------- |
-| `npm run dev`         | Start the server and restart it on changes   |
-| `npm start`           | Start the server                             |
-| `npm test`            | Run the tests                                |
-| `npm run typecheck`   | Check types                                  |
-| `npm run lint`        | Check formatting and lint rules              |
-| `npm run format`      | Fix formatting and safe lint problems        |
-| `npm run db:generate` | Generate a migration from `src/db/schema.ts` |
+| Command                | Purpose                                      |
+| ---------------------- | -------------------------------------------- |
+| `npm run dev`          | Start the server and restart it on changes   |
+| `npm start`            | Start the server                             |
+| `npm run admin:create` | Create an admin                              |
+| `npm test`             | Run the tests                                |
+| `npm run typecheck`    | Check types                                  |
+| `npm run lint`         | Check formatting and lint rules              |
+| `npm run format`       | Fix formatting and safe lint problems        |
+| `npm run db:generate`  | Generate a migration from `src/db/schema.ts` |
+
+`admin:create` also works when admins already exist. It needs an interactive terminal, because it asks for the password with hidden input. It uses the same configuration as the server, applies pending migrations first, and can run while the server is running. On invalid input or a taken username, it prints the reason, changes nothing and exits with a non-zero code.
+
+## Signing in
+
+| Endpoint           | Access       | Request                | Success                          |
+| ------------------ | ------------ | ---------------------- | -------------------------------- |
+| `POST /auth/login` | public       | `username`, `password` | 200, `employee`, sets the cookie |
+| `GET /auth/me`     | any employee | none                   | 200, `employee`                  |
+
+Request and response bodies are JSON. An `employee` has `id`, `username` and `role` (`admin` or `storekeeper`).
+
+- A username has 3-32 Latin letters, digits, `.`, `_` or `-`, in any letter case. A password has 12-128 characters.
+- A session lasts seven days from login, and activity does not extend it. An employee can have several sessions at once.
+- The `session` cookie is `Secure`, so browsers need HTTPS, except on `http://localhost` in Chrome and Firefox. The frontend must have the same origin as the API.
+
+### Default access rule
+
+Only `GET /health` and `POST /auth/login` work without a session. Everything else responds 401, including unknown paths. Mount new routes after `requireSession` in `src/app.ts`, and they require a session with no extra work.
 
 ## Configuration
 
@@ -49,6 +72,14 @@ Error responses have this format, except for `/health`:
 ```json
 { "error": { "code": "NOT_FOUND", "message": "Route not found" } }
 ```
+
+| Status | Code                  | When                                            |
+| ------ | --------------------- | ----------------------------------------------- |
+| 400    | `VALIDATION_ERROR`    | The request is malformed, or a field is missing |
+| 401    | `UNAUTHENTICATED`     | The session is missing, unknown or expired      |
+| 401    | `INVALID_CREDENTIALS` | Wrong username or password                      |
+| 404    | `NOT_FOUND`           | The route does not exist                        |
+| 500    | `INTERNAL_ERROR`      | Unexpected failure                              |
 
 ## Decisions
 
