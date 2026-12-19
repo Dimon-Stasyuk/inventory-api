@@ -28,7 +28,7 @@ export function createLoginLimiter() {
     /**
      * Counts the attempt as failed until `reset` is called, so that parallel
      * attempts cannot pass the limit while their passwords are being checked.
-     * Returns how many milliseconds to wait if the attempt is refused, else 0.
+     * Returns how long to wait if the attempt is refused, otherwise undefined.
      */
     startAttempt(username: string) {
       const now = Date.now();
@@ -37,13 +37,13 @@ export function createLoginLimiter() {
       const entry = entries.get(key);
       const current = entry && entry.expiresAt > now ? entry : undefined;
       if (current && current.failures >= MAX_FAILURES) {
-        return current.expiresAt - now;
+        return { retryAfterMs: current.expiresAt - now };
       }
 
       const failures = (current?.failures ?? 0) + 1;
       const keptMs = failures >= MAX_FAILURES ? LOCK_MS : FAILURES_KEPT_MS;
       entries.set(key, { failures, expiresAt: now + keptMs });
-      return 0;
+      return undefined;
     },
 
     /** Forgets the failures after a successful login. */

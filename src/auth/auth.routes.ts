@@ -20,9 +20,9 @@ export function loginRoutes(db: Db) {
       username: parseNonEmptyString(req.body, "username"),
       password: parseNonEmptyString(req.body, "password"),
     };
-    const waitMs = limiter.startAttempt(credentials.username);
-    if (waitMs > 0) {
-      res.set("Retry-After", String(Math.ceil(waitMs / 1000)));
+    const refusal = limiter.startAttempt(credentials.username);
+    if (refusal) {
+      res.set("Retry-After", String(Math.ceil(refusal.retryAfterMs / 1000)));
       throw new ApiError(
         429,
         "TOO_MANY_ATTEMPTS",
