@@ -14,6 +14,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
     "format": "biome check --write .",
+    "admin:create": "node --env-file-if-exists=.env src/commands/create-admin.main.ts",
+    "employee:set-password": "node --env-file-if-exists=.env src/commands/set-employee-password.main.ts",
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
