@@ -1,13 +1,8 @@
 import type { Express } from "express";
 import request from "supertest";
 import { expect, test } from "vitest";
-import { ADMIN, createTestApp, logIn } from "../test-support.ts";
+import { ADMIN, createTestApp, logIn, STOREKEEPER } from "../test-support.ts";
 
-const STOREKEEPER = {
-  username: "ivan",
-  password: "storekeeper-pass",
-  role: "storekeeper",
-};
 const APPLES = { name: "Apples", unit: "kg" };
 
 function postProduct(app: Express, cookie: string, body?: object) {

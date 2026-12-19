@@ -6,14 +6,10 @@ import {
   createTestApp,
   logIn,
   meStatus,
+  STOREKEEPER,
   sessionCookie,
 } from "../test-support.ts";
 
-const STOREKEEPER = {
-  username: "ivan",
-  password: "storekeeper-pass",
-  role: "storekeeper",
-};
 const NEW_PASSWORD = "a-new-password";
 
 function postEmployee(app: Express, cookie: string, body?: object) {

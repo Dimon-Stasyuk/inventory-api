@@ -7,6 +7,13 @@ import { openDatabase } from "./db/client.ts";
 
 export const ADMIN = { username: "olena", password: "admin-password-1" };
 
+/** The input for creating a storekeeper, who does not exist by default. */
+export const STOREKEEPER = {
+  username: "ivan",
+  password: "storekeeper-pass",
+  role: "storekeeper",
+};
+
 /** Answers a command's questions in order instead of the keyboard. */
 export function prepared(...answers: string[]): Prompt {
   const next = async () => {
