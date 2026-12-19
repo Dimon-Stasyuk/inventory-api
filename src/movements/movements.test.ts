@@ -277,6 +277,14 @@ test("both roles see the movements of one product, newest first", async () => {
       movements: [second.body.movement, first.body.movement],
     });
   }
+
+  const olderPage = await getMovements(
+    app,
+    admin,
+    applesId,
+    `before=${second.body.movement.id}`,
+  );
+  expect(olderPage.body).toEqual({ movements: [first.body.movement] });
 });
 
 test("a product without movements has an empty history", async () => {

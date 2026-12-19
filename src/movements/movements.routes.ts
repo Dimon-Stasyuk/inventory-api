@@ -15,7 +15,7 @@ export function movementRoutes(db: Db) {
   const router = Router();
 
   router.get("/products/:id/movements", (req, res) => {
-    // Before the id, so that bad input gets 400 whatever the id is.
+    // Parsed first, so that bad input gets 400 whatever the product id is.
     const before = parseBefore(req.query.before);
     const productId = parseProductId(req.params.id);
     const movements = listMovements(db, productId, before);
