@@ -1,0 +1,31 @@
+import express, { Router } from "express";
+import { requireAdmin } from "../auth/access.ts";
+import type { Db } from "../db/client.ts";
+import { readBodyField } from "../request-body.ts";
+import {
+  createEmployee,
+  listEmployees,
+  parsePassword,
+  parseRole,
+  parseUsername,
+  toEmployeeBody,
+} from "./employees.ts";
+
+export function employeeRoutes(db: Db) {
+  const router = Router();
+
+  router.get("/employees", requireAdmin, (_req, res) => {
+    res.json({ employees: listEmployees(db).map(toEmployeeBody) });
+  });
+
+  router.post("/employees", requireAdmin, express.json(), async (req, res) => {
+    const employee = await createEmployee(db, {
+      username: parseUsername(readBodyField(req.body, "username")),
+      password: parsePassword(readBodyField(req.body, "password")),
+      role: parseRole(readBodyField(req.body, "role")),
+    });
+    res.status(201).json({ employee: toEmployeeBody(employee) });
+  });
+
+  return router;
+}

@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory tracking API for a small shop. Employees can sign in and out. There are no stock endpoints yet.
+Inventory tracking API for a small shop. Employees can sign in and out, and an admin can create and list employees. There are no stock endpoints yet.
 
 Stack: TypeScript, Express, Drizzle ORM, SQLite.
 
@@ -41,7 +41,7 @@ npm run dev
 | `POST /auth/logout` | any employee | none                   | 204, clears the cookie           |
 | `GET /auth/me`      | any employee | none                   | 200, `employee`                  |
 
-Request and response bodies are JSON. An `employee` has `id`, `username` and `role` (`admin` or `storekeeper`).
+Request and response bodies are JSON. An `employee` has `id`, `username` and `role` (see [Roles](#roles)).
 
 - A username has 3-32 Latin letters, digits, `.`, `_` or `-`, in any letter case. A password has 12-128 characters.
 - A session lasts seven days from login, and activity does not extend it. An employee can have several sessions at once.
@@ -54,6 +54,24 @@ Request and response bodies are JSON. An `employee` has `id`, `username` and `ro
 ### Default access rule
 
 Only `GET /health` and `POST /auth/login` work without a session. Everything else responds 401, including unknown paths. Mount new routes after `requireSession` in `src/app.ts`, and they require a session with no extra work.
+
+## Roles
+
+Every employee has one role:
+
+- **Admin** (`admin`): manages the other employees, and can do everything a storekeeper can.
+- **Storekeeper** (`storekeeper`): works with the stock, and does not manage employees.
+
+Endpoints are available to both roles by default. To make one admin-only, put `requireAdmin` in its route definition, before the body parser. A storekeeper then gets 403, whatever the input is.
+
+## Managing employees
+
+| Endpoint          | Access | Request                        | Success          |
+| ----------------- | ------ | ------------------------------ | ---------------- |
+| `GET /employees`  | admin  | none                           | 200, `employees` |
+| `POST /employees` | admin  | `username`, `password`, `role` | 201, `employee`  |
+
+A new employee can sign in right away. The username is stored in lower case, so `Ivan` and `ivan` are the same username. `employees` is an array of all employees, in the order they were created.
 
 ## Configuration
 
@@ -78,14 +96,16 @@ Error responses have this format, except for `/health`:
 { "error": { "code": "NOT_FOUND", "message": "Route not found" } }
 ```
 
-| Status | Code                  | When                                            |
-| ------ | --------------------- | ----------------------------------------------- |
-| 400    | `VALIDATION_ERROR`    | The request is malformed, or a field is missing |
-| 401    | `UNAUTHENTICATED`     | The session is missing, unknown or expired      |
-| 401    | `INVALID_CREDENTIALS` | Wrong username or password                      |
-| 404    | `NOT_FOUND`           | The route does not exist                        |
-| 429    | `TOO_MANY_ATTEMPTS`   | Login for this username is temporarily refused  |
-| 500    | `INTERNAL_ERROR`      | Unexpected failure                              |
+| Status | Code                  | When                                                             |
+| ------ | --------------------- | ---------------------------------------------------------------- |
+| 400    | `VALIDATION_ERROR`    | The request is malformed, or a field is missing or breaks a rule |
+| 401    | `UNAUTHENTICATED`     | The session is missing, unknown or expired                       |
+| 401    | `INVALID_CREDENTIALS` | Wrong username or password                                       |
+| 403    | `FORBIDDEN`           | A storekeeper calls an admin-only endpoint                       |
+| 404    | `NOT_FOUND`           | The route does not exist                                         |
+| 409    | `USERNAME_TAKEN`      | The username already exists                                      |
+| 429    | `TOO_MANY_ATTEMPTS`   | Login for this username is temporarily refused                   |
+| 500    | `INTERNAL_ERROR`      | Unexpected failure                                               |
 
 ## Decisions
 

@@ -24,6 +24,16 @@ export function parsePassword(value: unknown) {
   return value;
 }
 
+export function parseRole(value: unknown) {
+  const role = employees.role.enumValues.find((name) => name === value);
+  if (!role) {
+    throw validationError(
+      `role must be one of: ${employees.role.enumValues.join(", ")}`,
+    );
+  }
+  return role;
+}
+
 export function normalizeUsername(username: string) {
   // Only Latin letters: toLowerCase() on the whole string would also turn some
   // other characters into Latin ones.
@@ -36,6 +46,11 @@ export function findEmployeeByUsername(db: Db, username: string) {
     .from(employees)
     .where(eq(employees.username, normalizeUsername(username)))
     .get();
+}
+
+/** All employees, in the order they were created. */
+export function listEmployees(db: Db) {
+  return db.select().from(employees).orderBy(employees.id).all();
 }
 
 /** Takes a username and password that have already been parsed. */

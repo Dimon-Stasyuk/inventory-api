@@ -2,6 +2,7 @@ import express, { Router } from "express";
 import type { Db } from "../db/client.ts";
 import { toEmployeeBody } from "../employees/employees.ts";
 import { ApiError, validationError } from "../errors.ts";
+import { readBodyField } from "../request-body.ts";
 import { createLoginLimiter } from "./login-limiter.ts";
 import {
   clearSessionCookie,
@@ -63,12 +64,8 @@ export function authRoutes(db: Db) {
   return router;
 }
 
-/** The body can be missing or not an object. */
 function parseNonEmptyString(body: unknown, name: string) {
-  const value =
-    typeof body === "object" && body !== null
-      ? (body as Record<string, unknown>)[name]
-      : undefined;
+  const value = readBodyField(body, name);
   if (typeof value !== "string" || value === "") {
     throw validationError(`${name} must be a non-empty string`);
   }

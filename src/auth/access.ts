@@ -28,3 +28,14 @@ export function requireSession(db: Db): RequestHandler {
     next();
   };
 }
+
+/**
+ * Declares a route admin-only. Put it before the body parser, so that the role
+ * is checked before the input.
+ */
+export const requireAdmin: RequestHandler = (_req, res, next) => {
+  if (res.locals.employee.role !== "admin") {
+    throw new ApiError(403, "FORBIDDEN", "Only an admin can do this");
+  }
+  next();
+};
