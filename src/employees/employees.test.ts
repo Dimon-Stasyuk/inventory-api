@@ -1,3 +1,4 @@
+import type { Express } from "express";
 import request from "supertest";
 import { expect, test } from "vitest";
 import { ADMIN, createTestApp, logIn, meStatus } from "../test-support.ts";
@@ -8,16 +9,21 @@ const STOREKEEPER = {
   role: "storekeeper",
 };
 
+function postEmployee(app: Express, cookie: string, body?: object) {
+  return request(app).post("/employees").set("Cookie", cookie).send(body);
+}
+
 test.each(["admin", "storekeeper"])(
   "an admin creates a new %s, who can sign in",
   async (role) => {
     const { app } = await createTestApp();
     const admin = await logIn(app, ADMIN);
 
-    const created = await request(app)
-      .post("/employees")
-      .set("Cookie", admin)
-      .send({ ...STOREKEEPER, username: "Ivan", role });
+    const created = await postEmployee(app, admin, {
+      ...STOREKEEPER,
+      username: "Ivan",
+      role,
+    });
 
     expect(created.status).toBe(201);
     expect(created.body).toEqual({
@@ -46,10 +52,7 @@ test.each([
   const { app } = await createTestApp();
   const admin = await logIn(app, ADMIN);
 
-  const response = await request(app)
-    .post("/employees")
-    .set("Cookie", admin)
-    .send(body);
+  const response = await postEmployee(app, admin, body);
 
   expect(response.status).toBe(400);
   expect(response.body.error.code).toBe("VALIDATION_ERROR");
@@ -60,10 +63,10 @@ test("a taken username responds 409 in any letter case", async () => {
   const admin = await logIn(app, ADMIN);
 
   for (const username of ["olena", "OLENA"]) {
-    const response = await request(app)
-      .post("/employees")
-      .set("Cookie", admin)
-      .send({ ...STOREKEEPER, username });
+    const response = await postEmployee(app, admin, {
+      ...STOREKEEPER,
+      username,
+    });
 
     expect(response.status).toBe(409);
     expect(response.body).toEqual({
@@ -75,7 +78,7 @@ test("a taken username responds 409 in any letter case", async () => {
 test("an admin lists all employees with their roles", async () => {
   const { app } = await createTestApp();
   const admin = await logIn(app, ADMIN);
-  await request(app).post("/employees").set("Cookie", admin).send(STOREKEEPER);
+  await postEmployee(app, admin, STOREKEEPER);
 
   const response = await request(app).get("/employees").set("Cookie", admin);
 
@@ -92,18 +95,15 @@ test("an admin lists all employees with their roles", async () => {
 test("a storekeeper is refused employee management before the input is validated", async () => {
   const { app } = await createTestApp();
   const admin = await logIn(app, ADMIN);
-  await request(app).post("/employees").set("Cookie", admin).send(STOREKEEPER);
+  await postEmployee(app, admin, STOREKEEPER);
   const storekeeper = await logIn(app, STOREKEEPER);
 
   const list = await request(app).get("/employees").set("Cookie", storekeeper);
-  const valid = await request(app)
-    .post("/employees")
-    .set("Cookie", storekeeper)
-    .send({ ...STOREKEEPER, username: "petro" });
-  const invalid = await request(app)
-    .post("/employees")
-    .set("Cookie", storekeeper)
-    .send({});
+  const valid = await postEmployee(app, storekeeper, {
+    ...STOREKEEPER,
+    username: "petro",
+  });
+  const invalid = await postEmployee(app, storekeeper, {});
   const malformed = await request(app)
     .post("/employees")
     .set("Cookie", storekeeper)
@@ -122,7 +122,7 @@ test("a storekeeper is refused employee management before the input is validated
 test("a storekeeper can use an endpoint with no access rule of its own", async () => {
   const { app } = await createTestApp();
   const admin = await logIn(app, ADMIN);
-  await request(app).post("/employees").set("Cookie", admin).send(STOREKEEPER);
+  await postEmployee(app, admin, STOREKEEPER);
 
   const cookie = await logIn(app, STOREKEEPER);
 
