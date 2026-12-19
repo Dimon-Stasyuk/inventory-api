@@ -256,6 +256,18 @@ test.each(["999", "0", "-1", "1.5", "abc", "1e0", "9".repeat(30)])(
   },
 );
 
+test.each(["999", "abc"])(
+  "an invalid password responds 400 even for the unknown id %s",
+  async (id) => {
+    const { app } = await createTestApp();
+    const admin = await logIn(app, ADMIN);
+
+    const response = await putPassword(app, admin, id, { password: "short" });
+
+    expect(response.status).toBe(400);
+  },
+);
+
 test("a login in progress with the old password does not outlive the change", async () => {
   const { app, admin, storekeeperId } = await createAppWithStorekeeper();
 

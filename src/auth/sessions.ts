@@ -9,7 +9,8 @@ export const SESSION_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * Starts a session and ends the one behind `currentToken`, if there is one.
- * Returns undefined, and ends nothing, when the credentials are wrong.
+ * Returns undefined, and ends nothing, when the credentials are wrong or the
+ * password changes while it is being checked.
  */
 export async function logIn(
   db: Db,

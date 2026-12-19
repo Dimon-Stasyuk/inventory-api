@@ -34,11 +34,9 @@ export function employeeRoutes(db: Db) {
     requireAdmin,
     express.json(),
     async (req, res) => {
-      await setEmployeePassword(
-        db,
-        parseEmployeeId(req.params.id),
-        parsePassword(readBodyField(req.body, "password")),
-      );
+      // Before the id, so that a bad password gets 400 whatever the id is.
+      const password = parsePassword(readBodyField(req.body, "password"));
+      await setEmployeePassword(db, parseEmployeeId(req.params.id), password);
       res.status(204).end();
     },
   );
