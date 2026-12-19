@@ -32,7 +32,7 @@ function putPassword(
     .send(body);
 }
 
-function postStatus(
+function postAction(
   app: Express,
   cookie: string,
   id: number | string,
@@ -165,8 +165,8 @@ test("a storekeeper is refused employee management before the input is validated
     .send("{");
 
   const password = await putPassword(app, storekeeper, "abc", {});
-  const deactivate = await postStatus(app, storekeeper, "abc", "deactivate");
-  const activate = await postStatus(app, storekeeper, "abc", "activate");
+  const deactivate = await postAction(app, storekeeper, "abc", "deactivate");
+  const activate = await postAction(app, storekeeper, "abc", "activate");
 
   for (const response of [
     list,
@@ -328,7 +328,7 @@ test("deactivating an employee ends all their sessions and no others", async () 
   const computer = await logIn(app, STOREKEEPER);
   const tablet = await logIn(app, STOREKEEPER);
 
-  const response = await postStatus(app, admin, storekeeperId, "deactivate");
+  const response = await postAction(app, admin, storekeeperId, "deactivate");
 
   expect(response.status).toBe(200);
   expect(response.body).toEqual({
@@ -349,7 +349,7 @@ test("a deactivated employee gets the same login response as for a wrong passwor
   const wrongPassword = await request(app)
     .post("/auth/login")
     .send({ ...STOREKEEPER, password: "not-the-password" });
-  await postStatus(app, admin, storekeeperId, "deactivate");
+  await postAction(app, admin, storekeeperId, "deactivate");
 
   const response = await request(app).post("/auth/login").send(STOREKEEPER);
 
@@ -362,12 +362,21 @@ test("a deactivated employee gets the same login response as for a wrong passwor
 test("a login in progress does not outlive a deactivation", async () => {
   const { app, admin, storekeeperId } = await createAppWithStorekeeper();
 
-  const [deactivation, ...logins] = await Promise.all([
-    postStatus(app, admin, storekeeperId, "deactivate"),
-    ...Array.from({ length: 4 }, () =>
+  const pendingLogins = Promise.all(
+    Array.from({ length: 4 }, () =>
       request(app).post("/auth/login").send(STOREKEEPER),
     ),
-  ]);
+  );
+  // One round trip, so that the logins are already checking the password when
+  // the deactivation arrives.
+  await meStatus(app, admin);
+  const deactivation = await postAction(
+    app,
+    admin,
+    storekeeperId,
+    "deactivate",
+  );
+  const logins = await pendingLogins;
 
   expect(deactivation.status).toBe(200);
   for (const login of logins) {
@@ -380,7 +389,7 @@ test("an admin cannot deactivate themselves", async () => {
   const admin = await logIn(app, ADMIN);
   const me = await request(app).get("/auth/me").set("Cookie", admin);
 
-  const response = await postStatus(
+  const response = await postAction(
     app,
     admin,
     me.body.employee.id,
@@ -401,9 +410,9 @@ test("an admin cannot deactivate themselves", async () => {
 test("an activated employee signs in with their existing password, and ended sessions stay ended", async () => {
   const { app, admin, storekeeperId } = await createAppWithStorekeeper();
   const oldSession = await logIn(app, STOREKEEPER);
-  await postStatus(app, admin, storekeeperId, "deactivate");
+  await postAction(app, admin, storekeeperId, "deactivate");
 
-  const response = await postStatus(app, admin, storekeeperId, "activate");
+  const response = await postAction(app, admin, storekeeperId, "activate");
 
   expect(response.status).toBe(200);
   expect(response.body).toEqual({
@@ -420,9 +429,9 @@ test("an activated employee signs in with their existing password, and ended ses
 
 test("deactivating a deactivated employee succeeds and changes nothing", async () => {
   const { app, admin, storekeeperId } = await createAppWithStorekeeper();
-  const first = await postStatus(app, admin, storekeeperId, "deactivate");
+  const first = await postAction(app, admin, storekeeperId, "deactivate");
 
-  const second = await postStatus(app, admin, storekeeperId, "deactivate");
+  const second = await postAction(app, admin, storekeeperId, "deactivate");
 
   expect(second.status).toBe(200);
   expect(second.body).toEqual(first.body);
@@ -432,7 +441,7 @@ test("activating an active employee succeeds and keeps their sessions", async ()
   const { app, admin, storekeeperId } = await createAppWithStorekeeper();
   const storekeeper = await logIn(app, STOREKEEPER);
 
-  const response = await postStatus(app, admin, storekeeperId, "activate");
+  const response = await postAction(app, admin, storekeeperId, "activate");
 
   expect(response.status).toBe(200);
   expect(response.body.employee.active).toBe(true);
@@ -448,7 +457,7 @@ test.each([
   const { app } = await createTestApp();
   const admin = await logIn(app, ADMIN);
 
-  const response = await postStatus(app, admin, id, action);
+  const response = await postAction(app, admin, id, action);
 
   expect(response.status).toBe(404);
   expect(response.body.error.code).toBe("EMPLOYEE_NOT_FOUND");
@@ -456,7 +465,7 @@ test.each([
 
 test("a deactivated employee stays in the list and keeps their username", async () => {
   const { app, admin, storekeeperId } = await createAppWithStorekeeper();
-  await postStatus(app, admin, storekeeperId, "deactivate");
+  await postAction(app, admin, storekeeperId, "deactivate");
 
   const list = await request(app).get("/employees").set("Cookie", admin);
   const create = await postEmployee(app, admin, STOREKEEPER);
@@ -473,7 +482,7 @@ test("a deactivated employee stays in the list and keeps their username", async 
 
 test("a new password does not activate a deactivated employee", async () => {
   const { app, admin, storekeeperId } = await createAppWithStorekeeper();
-  await postStatus(app, admin, storekeeperId, "deactivate");
+  await postAction(app, admin, storekeeperId, "deactivate");
 
   const response = await putPassword(app, admin, storekeeperId, {
     password: NEW_PASSWORD,
@@ -485,4 +494,22 @@ test("a new password does not activate a deactivated employee", async () => {
     .send({ ...STOREKEEPER, password: NEW_PASSWORD });
   expect(login.status).toBe(401);
   expect(login.body.error.code).toBe("INVALID_CREDENTIALS");
+});
+
+test("two admins who deactivate each other at once leave one active", async () => {
+  const { app } = await createTestApp();
+  const olena = await logIn(app, ADMIN);
+  const created = await postEmployee(app, olena, {
+    ...STOREKEEPER,
+    role: "admin",
+  });
+  const ivan = await logIn(app, STOREKEEPER);
+  const me = await request(app).get("/auth/me").set("Cookie", olena);
+
+  const responses = await Promise.all([
+    postAction(app, olena, created.body.employee.id, "deactivate"),
+    postAction(app, ivan, me.body.employee.id, "deactivate"),
+  ]);
+
+  expect(responses.map(({ status }) => status).sort()).toEqual([200, 401]);
 });
