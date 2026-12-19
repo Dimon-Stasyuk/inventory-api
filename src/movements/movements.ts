@@ -1,9 +1,12 @@
+import { and, desc, eq, getTableColumns, lt } from "drizzle-orm";
 import type { Db } from "../db/client.ts";
-import { movements } from "../db/schema.ts";
+import { employees, movements } from "../db/schema.ts";
 import type { Employee } from "../employees/employees.ts";
 import { validationError } from "../errors.ts";
 import { getProduct } from "../products/products.ts";
 import { checkQuantitySuitsUnit, fromThousandths } from "../quantity.ts";
+
+const MOVEMENTS_PER_PAGE = 50;
 
 /** A movement with its author. */
 export type Movement = typeof movements.$inferSelect & {
@@ -21,6 +24,17 @@ export function parseComment(value: unknown) {
     throw validationError("comment must be text of at most 500 characters");
   }
   return comment || null;
+}
+
+/** Parses the optional movement id that a page of the history ends before. */
+export function parseBefore(value: unknown) {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== "string" || !/^[1-9][0-9]*$/.test(value)) {
+    throw validationError("before must be the id of a movement");
+  }
+  return Number(value);
 }
 
 /**
@@ -61,6 +75,35 @@ export function recordReceipt(
     // Takes the write lock before the product is read.
     { behavior: "immediate" },
   );
+}
+
+/**
+ * One page of the movements of a product, newest first. With `before`, only
+ * those older than the movement with this id.
+ */
+export function listMovements(
+  db: Db,
+  productId: number,
+  before?: number,
+): Movement[] {
+  // Throws when there is no such product.
+  getProduct(db, productId);
+  return db
+    .select({
+      ...getTableColumns(movements),
+      employee: { id: employees.id, username: employees.username },
+    })
+    .from(movements)
+    .innerJoin(employees, eq(employees.id, movements.employeeId))
+    .where(
+      and(
+        eq(movements.productId, productId),
+        before === undefined ? undefined : lt(movements.id, before),
+      ),
+    )
+    .orderBy(desc(movements.id))
+    .limit(MOVEMENTS_PER_PAGE)
+    .all();
 }
 
 /** The movement as responses show it. */

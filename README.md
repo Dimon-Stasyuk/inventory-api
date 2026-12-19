@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory tracking API for a small shop. Employees can sign in and out, create and list products, and record receipts of goods. An admin can also create and list employees, set their passwords, and deactivate and activate them.
+Inventory tracking API for a small shop. Employees can sign in and out, create and list products, record receipts of goods, and see the movement history of a product. An admin can also create and list employees, set their passwords, and deactivate and activate them.
 
 Stack: TypeScript, Express, Drizzle ORM, SQLite.
 
@@ -101,9 +101,10 @@ A `product` has `id`, `sku`, `name`, `unit` and `stock`, the quantity that the s
 
 ## Stock movements
 
-| Endpoint                      | Access       | Request                        | Success                     |
-| ----------------------------- | ------------ | ------------------------------ | --------------------------- |
-| `POST /products/:id/receipts` | any employee | `quantity`, optional `comment` | 201, `movement` and `stock` |
+| Endpoint                                  | Access       | Request                        | Success                     |
+| ----------------------------------------- | ------------ | ------------------------------ | --------------------------- |
+| `GET /products/:id/movements?before=<id>` | any employee | none                           | 200, `movements`            |
+| `POST /products/:id/receipts`             | any employee | `quantity`, optional `comment` | 201, `movement` and `stock` |
 
 Stock changes only through movements. A receipt brings a quantity of one product into stock. The `stock` in the response is the new stock of that product.
 
@@ -113,6 +114,12 @@ A `movement` has `id`, `type` (`receipt`), `quantity`, `reason` (`null` for a re
 - For `pcs` it must be a whole number. For other units it can have up to 3 decimal places. A more precise quantity is refused, not rounded.
 - A comment has at most 500 characters. Outer spaces are removed, and an empty comment is returned as `null`. Sending `null` is the same as sending no comment.
 - A request sent twice is recorded twice.
+
+### Movement history
+
+`movements` is an array of up to 50 movements of the product, newest first. It is empty for a product without movements. A movement keeps its `employee` after that employee is deactivated.
+
+To load the next page, send the `id` of the last movement you received as `before`: the response then has only older movements. Fewer than 50 movements means there are no more. Without `before`, the response starts from the newest movement. A `before` that cannot be an id gets 400.
 
 ## Configuration
 

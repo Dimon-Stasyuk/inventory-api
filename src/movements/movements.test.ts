@@ -21,6 +21,18 @@ function postReceipt(
     .send(body);
 }
 
+/** `query` is the part of the URL after the question mark. */
+function getMovements(
+  app: Express,
+  cookie: string,
+  productId: number | string,
+  query = "",
+) {
+  return request(app)
+    .get(`/products/${productId}/movements?${query}`)
+    .set("Cookie", cookie);
+}
+
 /** Creates a product and returns its id. */
 async function createProduct(
   app: Express,
@@ -238,4 +250,132 @@ test("a receipt without a session responds 401", async () => {
   expect(response.status).toBe(401);
   expect(response.body.error.code).toBe("UNAUTHENTICATED");
   expect(await getStocks(app, admin)).toEqual({ Apples: 0 });
+});
+
+test("both roles see the movements of one product, newest first", async () => {
+  const { app, admin, storekeeper } = await createAppWithBothRoles();
+  const applesId = await createProduct(app, admin, {
+    name: "Apples",
+    unit: "kg",
+  });
+  const nailsId = await createProduct(app, admin, {
+    name: "Nails",
+    unit: "pcs",
+  });
+  const first = await postReceipt(app, admin, applesId, { quantity: 10 });
+  await postReceipt(app, admin, nailsId, { quantity: 300 });
+  const second = await postReceipt(app, storekeeper, applesId, {
+    quantity: 2.5,
+    comment: "Delivered on Friday",
+  });
+
+  for (const cookie of [admin, storekeeper]) {
+    const response = await getMovements(app, cookie, applesId);
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({
+      movements: [second.body.movement, first.body.movement],
+    });
+  }
+});
+
+test("a product without movements has an empty history", async () => {
+  const { app, admin, productId } = await createAppWithProduct("kg");
+
+  const response = await getMovements(app, admin, productId);
+
+  expect(response.status).toBe(200);
+  expect(response.body).toEqual({ movements: [] });
+});
+
+test.each(["999", "0", "abc", "1.5"])(
+  "the history of the unknown product %s responds 404",
+  async (id) => {
+    const { app, admin } = await createAppWithProduct("kg");
+
+    const response = await getMovements(app, admin, id);
+
+    expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe("PRODUCT_NOT_FOUND");
+  },
+);
+
+test.each([
+  [50, 0],
+  [51, 1],
+])(
+  "a history of %d movements has %d on the second page",
+  async (count, onSecondPage) => {
+    const { app, admin, productId } = await createAppWithProduct("pcs");
+    for (let quantity = 1; quantity <= count; quantity++) {
+      await postReceipt(app, admin, productId, { quantity });
+    }
+
+    const firstPage = await getMovements(app, admin, productId);
+    const oldest = firstPage.body.movements.at(-1);
+    const secondPage = await getMovements(
+      app,
+      admin,
+      productId,
+      `before=${oldest.id}`,
+    );
+
+    expect(firstPage.body.movements).toHaveLength(50);
+    expect(firstPage.body.movements[0].quantity).toBe(count);
+    expect(oldest.quantity).toBe(onSecondPage + 1);
+    expect(secondPage.status).toBe(200);
+    expect(
+      secondPage.body.movements.map(
+        (movement: { quantity: number }) => movement.quantity,
+      ),
+    ).toEqual(onSecondPage === 0 ? [] : [1]);
+  },
+);
+
+test.each([
+  ["an empty value", "before="],
+  ["0", "before=0"],
+  ["a negative number", "before=-1"],
+  ["a fraction", "before=1.5"],
+  ["text", "before=abc"],
+  ["two values", "before=1&before=2"],
+])("a history before %s responds 400", async (_case, query) => {
+  const { app, admin, productId } = await createAppWithProduct("kg");
+
+  const response = await getMovements(app, admin, productId, query);
+
+  expect(response.status).toBe(400);
+  expect(response.body.error.code).toBe("VALIDATION_ERROR");
+});
+
+test("an invalid before is reported before an unknown product", async () => {
+  const { app, admin } = await createAppWithProduct("kg");
+
+  const response = await getMovements(app, admin, "abc", "before=abc");
+
+  expect(response.status).toBe(400);
+  expect(response.body.error.code).toBe("VALIDATION_ERROR");
+});
+
+test("a movement keeps its author after that employee is deactivated", async () => {
+  const { app, admin, storekeeper } = await createAppWithBothRoles();
+  const productId = await createProduct(app, admin, {
+    name: "Apples",
+    unit: "kg",
+  });
+  const receipt = await postReceipt(app, storekeeper, productId, {
+    quantity: 1,
+  });
+  const author = receipt.body.movement.employee;
+  const deactivation = await request(app)
+    .post(`/employees/${author.id}/deactivate`)
+    .set("Cookie", admin);
+
+  const response = await getMovements(app, admin, productId);
+
+  expect(deactivation.body.employee.active).toBe(false);
+  expect(response.body.movements[0].employee).toEqual({
+    id: author.id,
+    username: STOREKEEPER.username,
+  });
 });

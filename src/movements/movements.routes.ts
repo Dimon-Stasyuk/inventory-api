@@ -3,10 +3,24 @@ import type { Db } from "../db/client.ts";
 import { parseProductId } from "../products/products.ts";
 import { fromThousandths, parseQuantity } from "../quantity.ts";
 import { readBodyField } from "../request-body.ts";
-import { parseComment, recordReceipt, toMovementBody } from "./movements.ts";
+import {
+  listMovements,
+  parseBefore,
+  parseComment,
+  recordReceipt,
+  toMovementBody,
+} from "./movements.ts";
 
 export function movementRoutes(db: Db) {
   const router = Router();
+
+  router.get("/products/:id/movements", (req, res) => {
+    // Before the id, so that bad input gets 400 whatever the id is.
+    const before = parseBefore(req.query.before);
+    const productId = parseProductId(req.params.id);
+    const movements = listMovements(db, productId, before);
+    res.json({ movements: movements.map(toMovementBody) });
+  });
 
   router.post("/products/:id/receipts", express.json(), (req, res) => {
     // Before the id, so that bad input gets 400 whatever the id is.
