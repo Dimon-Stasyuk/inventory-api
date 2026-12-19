@@ -32,6 +32,15 @@ function putPassword(
     .send(body);
 }
 
+function postStatus(
+  app: Express,
+  cookie: string,
+  id: number | string,
+  action: "activate" | "deactivate",
+) {
+  return request(app).post(`/employees/${id}/${action}`).set("Cookie", cookie);
+}
+
 /** An app with a signed-in admin and one storekeeper, `STOREKEEPER`. */
 async function createAppWithStorekeeper() {
   const { app } = await createTestApp();
@@ -54,12 +63,20 @@ test.each(["admin", "storekeeper"])(
 
     expect(created.status).toBe(201);
     expect(created.body).toEqual({
-      employee: { id: expect.any(Number), username: "ivan", role },
+      employee: {
+        id: expect.any(Number),
+        username: "ivan",
+        role,
+        active: true,
+      },
     });
 
     const login = await request(app).post("/auth/login").send(STOREKEEPER);
     expect(login.status).toBe(200);
-    expect(login.body).toEqual(created.body);
+    // Only employee management shows `active`.
+    expect(login.body).toEqual({
+      employee: { id: created.body.employee.id, username: "ivan", role },
+    });
   },
 );
 
@@ -102,7 +119,7 @@ test("a taken username responds 409 in any letter case", async () => {
   }
 });
 
-test("an admin lists all employees with their roles", async () => {
+test("an admin lists all employees with their roles and status", async () => {
   const { app } = await createTestApp();
   const admin = await logIn(app, ADMIN);
   await postEmployee(app, admin, STOREKEEPER);
@@ -113,8 +130,18 @@ test("an admin lists all employees with their roles", async () => {
   // Exact objects: nothing else, such as a password hash, is exposed.
   expect(response.body).toEqual({
     employees: [
-      { id: expect.any(Number), username: "olena", role: "admin" },
-      { id: expect.any(Number), username: "ivan", role: "storekeeper" },
+      {
+        id: expect.any(Number),
+        username: "olena",
+        role: "admin",
+        active: true,
+      },
+      {
+        id: expect.any(Number),
+        username: "ivan",
+        role: "storekeeper",
+        active: true,
+      },
     ],
   });
 });
@@ -138,8 +165,18 @@ test("a storekeeper is refused employee management before the input is validated
     .send("{");
 
   const password = await putPassword(app, storekeeper, "abc", {});
+  const deactivate = await postStatus(app, storekeeper, "abc", "deactivate");
+  const activate = await postStatus(app, storekeeper, "abc", "activate");
 
-  for (const response of [list, valid, invalid, malformed, password]) {
+  for (const response of [
+    list,
+    valid,
+    invalid,
+    malformed,
+    password,
+    deactivate,
+    activate,
+  ]) {
     expect(response.status).toBe(403);
     expect(response.body).toEqual({
       error: { code: "FORBIDDEN", message: "Only an admin can do this" },
@@ -166,8 +203,10 @@ test("employee management without a session responds 401", async () => {
   const password = await request(app)
     .put("/employees/1/password")
     .send({ password: NEW_PASSWORD });
+  const deactivate = await request(app).post("/employees/1/deactivate");
+  const activate = await request(app).post("/employees/1/activate");
 
-  for (const response of [list, create, password]) {
+  for (const response of [list, create, password, deactivate, activate]) {
     expect(response.status).toBe(401);
     expect(response.body.error.code).toBe("UNAUTHENTICATED");
   }
@@ -282,4 +321,168 @@ test("a login in progress with the old password does not outlive the change", as
   for (const login of logins) {
     expect(await meStatus(app, sessionCookie(login))).toBe(401);
   }
+});
+
+test("deactivating an employee ends all their sessions and no others", async () => {
+  const { app, admin, storekeeperId } = await createAppWithStorekeeper();
+  const computer = await logIn(app, STOREKEEPER);
+  const tablet = await logIn(app, STOREKEEPER);
+
+  const response = await postStatus(app, admin, storekeeperId, "deactivate");
+
+  expect(response.status).toBe(200);
+  expect(response.body).toEqual({
+    employee: {
+      id: storekeeperId,
+      username: "ivan",
+      role: "storekeeper",
+      active: false,
+    },
+  });
+  expect(await meStatus(app, computer)).toBe(401);
+  expect(await meStatus(app, tablet)).toBe(401);
+  expect(await meStatus(app, admin)).toBe(200);
+});
+
+test("a deactivated employee gets the same login response as for a wrong password", async () => {
+  const { app, admin, storekeeperId } = await createAppWithStorekeeper();
+  const wrongPassword = await request(app)
+    .post("/auth/login")
+    .send({ ...STOREKEEPER, password: "not-the-password" });
+  await postStatus(app, admin, storekeeperId, "deactivate");
+
+  const response = await request(app).post("/auth/login").send(STOREKEEPER);
+
+  expect(response.status).toBe(401);
+  expect(response.body.error.code).toBe("INVALID_CREDENTIALS");
+  expect(response.body).toEqual(wrongPassword.body);
+  expect(response.get("Set-Cookie")).toBeUndefined();
+});
+
+test("a login in progress does not outlive a deactivation", async () => {
+  const { app, admin, storekeeperId } = await createAppWithStorekeeper();
+
+  const [deactivation, ...logins] = await Promise.all([
+    postStatus(app, admin, storekeeperId, "deactivate"),
+    ...Array.from({ length: 4 }, () =>
+      request(app).post("/auth/login").send(STOREKEEPER),
+    ),
+  ]);
+
+  expect(deactivation.status).toBe(200);
+  for (const login of logins) {
+    expect(await meStatus(app, sessionCookie(login))).toBe(401);
+  }
+});
+
+test("an admin cannot deactivate themselves", async () => {
+  const { app } = await createTestApp();
+  const admin = await logIn(app, ADMIN);
+  const me = await request(app).get("/auth/me").set("Cookie", admin);
+
+  const response = await postStatus(
+    app,
+    admin,
+    me.body.employee.id,
+    "deactivate",
+  );
+
+  expect(response.status).toBe(409);
+  expect(response.body).toEqual({
+    error: {
+      code: "CANNOT_DEACTIVATE_SELF",
+      message: "You cannot deactivate yourself",
+    },
+  });
+  expect(await meStatus(app, admin)).toBe(200);
+  await logIn(app, ADMIN);
+});
+
+test("an activated employee signs in with their existing password, and ended sessions stay ended", async () => {
+  const { app, admin, storekeeperId } = await createAppWithStorekeeper();
+  const oldSession = await logIn(app, STOREKEEPER);
+  await postStatus(app, admin, storekeeperId, "deactivate");
+
+  const response = await postStatus(app, admin, storekeeperId, "activate");
+
+  expect(response.status).toBe(200);
+  expect(response.body).toEqual({
+    employee: {
+      id: storekeeperId,
+      username: "ivan",
+      role: "storekeeper",
+      active: true,
+    },
+  });
+  expect(await meStatus(app, oldSession)).toBe(401);
+  await logIn(app, STOREKEEPER);
+});
+
+test("deactivating a deactivated employee succeeds and changes nothing", async () => {
+  const { app, admin, storekeeperId } = await createAppWithStorekeeper();
+  const first = await postStatus(app, admin, storekeeperId, "deactivate");
+
+  const second = await postStatus(app, admin, storekeeperId, "deactivate");
+
+  expect(second.status).toBe(200);
+  expect(second.body).toEqual(first.body);
+});
+
+test("activating an active employee succeeds and keeps their sessions", async () => {
+  const { app, admin, storekeeperId } = await createAppWithStorekeeper();
+  const storekeeper = await logIn(app, STOREKEEPER);
+
+  const response = await postStatus(app, admin, storekeeperId, "activate");
+
+  expect(response.status).toBe(200);
+  expect(response.body.employee.active).toBe(true);
+  expect(await meStatus(app, storekeeper)).toBe(200);
+});
+
+test.each([
+  ["999", "deactivate"],
+  ["abc", "deactivate"],
+  ["999", "activate"],
+  ["abc", "activate"],
+] as const)("the unknown id %s responds 404 to %s", async (id, action) => {
+  const { app } = await createTestApp();
+  const admin = await logIn(app, ADMIN);
+
+  const response = await postStatus(app, admin, id, action);
+
+  expect(response.status).toBe(404);
+  expect(response.body.error.code).toBe("EMPLOYEE_NOT_FOUND");
+});
+
+test("a deactivated employee stays in the list and keeps their username", async () => {
+  const { app, admin, storekeeperId } = await createAppWithStorekeeper();
+  await postStatus(app, admin, storekeeperId, "deactivate");
+
+  const list = await request(app).get("/employees").set("Cookie", admin);
+  const create = await postEmployee(app, admin, STOREKEEPER);
+
+  expect(list.body.employees).toContainEqual({
+    id: storekeeperId,
+    username: "ivan",
+    role: "storekeeper",
+    active: false,
+  });
+  expect(create.status).toBe(409);
+  expect(create.body.error.code).toBe("USERNAME_TAKEN");
+});
+
+test("a new password does not activate a deactivated employee", async () => {
+  const { app, admin, storekeeperId } = await createAppWithStorekeeper();
+  await postStatus(app, admin, storekeeperId, "deactivate");
+
+  const response = await putPassword(app, admin, storekeeperId, {
+    password: NEW_PASSWORD,
+  });
+
+  expect(response.status).toBe(204);
+  const login = await request(app)
+    .post("/auth/login")
+    .send({ ...STOREKEEPER, password: NEW_PASSWORD });
+  expect(login.status).toBe(401);
+  expect(login.body.error.code).toBe("INVALID_CREDENTIALS");
 });

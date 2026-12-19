@@ -9,8 +9,8 @@ export const SESSION_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * Starts a session and ends the one behind `currentToken`, if there is one.
- * Returns undefined, and ends nothing, when the credentials are wrong or the
- * password changes while it is being checked.
+ * Returns undefined, and ends nothing, when the credentials are wrong, the
+ * employee is deactivated or the password changes while it is being checked.
  */
 export async function logIn(
   db: Db,
@@ -31,14 +31,21 @@ export async function logIn(
   const now = Date.now();
   const started = db.transaction(
     (tx) => {
-      // The password can change while it is being checked. A session started
-      // after that would outlive the change.
+      // The employee can be deactivated, or their password changed, while the
+      // password is being checked. A session started after that would outlive
+      // the change.
       const current = tx
-        .select({ passwordHash: employees.passwordHash })
+        .select({
+          passwordHash: employees.passwordHash,
+          deactivatedAt: employees.deactivatedAt,
+        })
         .from(employees)
         .where(eq(employees.id, employee.id))
         .get();
-      if (current?.passwordHash !== employee.passwordHash) {
+      if (
+        current?.passwordHash !== employee.passwordHash ||
+        current.deactivatedAt !== null
+      ) {
         return false;
       }
 

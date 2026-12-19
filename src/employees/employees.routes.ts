@@ -1,23 +1,26 @@
 import express, { Router } from "express";
 import { requireAdmin } from "../auth/access.ts";
 import type { Db } from "../db/client.ts";
+import { ApiError } from "../errors.ts";
 import { readBodyField } from "../request-body.ts";
 import {
+  activateEmployee,
   createEmployee,
+  deactivateEmployee,
   listEmployees,
   parseEmployeeId,
   parsePassword,
   parseRole,
   parseUsername,
   setEmployeePassword,
-  toEmployeeBody,
+  toManagedEmployeeBody,
 } from "./employees.ts";
 
 export function employeeRoutes(db: Db) {
   const router = Router();
 
   router.get("/employees", requireAdmin, (_req, res) => {
-    res.json({ employees: listEmployees(db).map(toEmployeeBody) });
+    res.json({ employees: listEmployees(db).map(toManagedEmployeeBody) });
   });
 
   router.post("/employees", requireAdmin, express.json(), async (req, res) => {
@@ -26,7 +29,7 @@ export function employeeRoutes(db: Db) {
       password: parsePassword(readBodyField(req.body, "password")),
       role: parseRole(readBodyField(req.body, "role")),
     });
-    res.status(201).json({ employee: toEmployeeBody(employee) });
+    res.status(201).json({ employee: toManagedEmployeeBody(employee) });
   });
 
   router.put(
@@ -40,6 +43,24 @@ export function employeeRoutes(db: Db) {
       res.status(204).end();
     },
   );
+
+  router.post("/employees/:id/deactivate", requireAdmin, (req, res) => {
+    const id = parseEmployeeId(req.params.id);
+    // Keeps at least one admin active: whoever deactivates others stays.
+    if (id === res.locals.employee.id) {
+      throw new ApiError(
+        409,
+        "CANNOT_DEACTIVATE_SELF",
+        "You cannot deactivate yourself",
+      );
+    }
+    res.json({ employee: toManagedEmployeeBody(deactivateEmployee(db, id)) });
+  });
+
+  router.post("/employees/:id/activate", requireAdmin, (req, res) => {
+    const employee = activateEmployee(db, parseEmployeeId(req.params.id));
+    res.json({ employee: toManagedEmployeeBody(employee) });
+  });
 
   return router;
 }

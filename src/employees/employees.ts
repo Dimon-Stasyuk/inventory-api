@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { hashPassword } from "../auth/password.ts";
 import type { Db } from "../db/client.ts";
 import { employees, sessions } from "../db/schema.ts";
@@ -111,7 +111,51 @@ export async function setEmployeePassword(
   });
 }
 
+/**
+ * Also ends all sessions of the employee. Keeps the original time when they are
+ * already deactivated.
+ */
+export function deactivateEmployee(db: Db, id: number) {
+  return db.transaction((tx) => {
+    const employee = tx
+      .update(employees)
+      .set({
+        deactivatedAt: sql`coalesce(${employees.deactivatedAt}, ${Date.now()})`,
+      })
+      .where(eq(employees.id, id))
+      .returning()
+      .get();
+    if (!employee) {
+      throw employeeNotFound();
+    }
+    tx.delete(sessions).where(eq(sessions.employeeId, id)).run();
+    return employee;
+  });
+}
+
+/** Restores access. Sessions that ended stay ended. */
+export function activateEmployee(db: Db, id: number) {
+  const employee = db
+    .update(employees)
+    .set({ deactivatedAt: null })
+    .where(eq(employees.id, id))
+    .returning()
+    .get();
+  if (!employee) {
+    throw employeeNotFound();
+  }
+  return employee;
+}
+
 /** The employee as responses show them, without the password hash. */
 export function toEmployeeBody({ id, username, role }: Employee) {
   return { id, username, role };
+}
+
+/** The employee as employee management shows them, with their status. */
+export function toManagedEmployeeBody(employee: Employee) {
+  return {
+    ...toEmployeeBody(employee),
+    active: employee.deactivatedAt === null,
+  };
 }

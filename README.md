@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory tracking API for a small shop. Employees can sign in and out, and an admin can create and list employees and set their passwords. There are no stock endpoints yet.
+Inventory tracking API for a small shop. Employees can sign in and out, and an admin can create and list employees, set their passwords, and deactivate and activate them. There are no stock endpoints yet.
 
 Stack: TypeScript, Express, Drizzle ORM, SQLite.
 
@@ -32,7 +32,7 @@ npm run dev
 | `npm run format`                | Fix formatting and safe lint problems        |
 | `npm run db:generate`           | Generate a migration from `src/db/schema.ts` |
 
-`admin:create` also works when admins already exist. `employee:set-password` asks for the username of an existing employee and a new password, and ends all their sessions. It restores access when the only admin forgets their password.
+`admin:create` also works when admins already exist. `employee:set-password` asks for the username of an existing employee and a new password, and ends all their sessions. It does not activate a deactivated employee. It restores access when the only admin forgets their password.
 
 Both commands need an interactive terminal, because they ask for the password twice with hidden input. They use the same configuration as the server, apply pending migrations first, and can run while the server is running. On invalid input, a taken username or an unknown employee, they print the reason, change nothing and exit with a non-zero code.
 
@@ -69,15 +69,21 @@ Endpoints are available to both roles by default. To make one admin-only, put `r
 
 ## Managing employees
 
-| Endpoint                      | Access | Request                        | Success          |
-| ----------------------------- | ------ | ------------------------------ | ---------------- |
-| `GET /employees`              | admin  | none                           | 200, `employees` |
-| `POST /employees`             | admin  | `username`, `password`, `role` | 201, `employee`  |
-| `PUT /employees/:id/password` | admin  | `password`                     | 204              |
+| Endpoint                         | Access | Request                        | Success          |
+| -------------------------------- | ------ | ------------------------------ | ---------------- |
+| `GET /employees`                 | admin  | none                           | 200, `employees` |
+| `POST /employees`                | admin  | `username`, `password`, `role` | 201, `employee`  |
+| `PUT /employees/:id/password`    | admin  | `password`                     | 204              |
+| `POST /employees/:id/deactivate` | admin  | none                           | 200, `employee`  |
+| `POST /employees/:id/activate`   | admin  | none                           | 200, `employee`  |
 
-A new employee can sign in right away. The username is stored in lower case, so `Ivan` and `ivan` are the same username. `employees` is an array of all employees, in the order they were created.
+In these responses an `employee` also has the boolean `active`.
 
-Setting a password ends all sessions of that employee, so an admin who changes their own password is signed out too. The new password follows the same rules as in [Signing in and out](#signing-in-and-out).
+A new employee can sign in right away. The username is stored in lower case, so `Ivan` and `ivan` are the same username. `employees` is an array of all employees, including deactivated ones, in the order they were created.
+
+Setting a password ends all sessions of that employee, so an admin who changes their own password is signed out too. The new password follows the same rules as in [Signing in and out](#signing-in-and-out). It does not activate a deactivated employee.
+
+Deactivating an employee ends all their sessions immediately, and a login then responds as if the password were wrong. Their record stays, and their username stays taken. After activation they sign in with their existing password. Both actions succeed and change nothing when the employee already has that status. Admins cannot deactivate themselves, so there is always an active admin.
 
 ## Configuration
 
@@ -102,17 +108,18 @@ Error responses have this format, except for `/health`:
 { "error": { "code": "NOT_FOUND", "message": "Route not found" } }
 ```
 
-| Status | Code                  | When                                                             |
-| ------ | --------------------- | ---------------------------------------------------------------- |
-| 400    | `VALIDATION_ERROR`    | The request is malformed, or a field is missing or breaks a rule |
-| 401    | `UNAUTHENTICATED`     | The session is missing, unknown or expired                       |
-| 401    | `INVALID_CREDENTIALS` | Wrong username or password                                       |
-| 403    | `FORBIDDEN`           | A storekeeper calls an admin-only endpoint                       |
-| 404    | `NOT_FOUND`           | The route does not exist                                         |
-| 404    | `EMPLOYEE_NOT_FOUND`  | No employee has this id                                          |
-| 409    | `USERNAME_TAKEN`      | The username already exists                                      |
-| 429    | `TOO_MANY_ATTEMPTS`   | Login for this username is temporarily refused                   |
-| 500    | `INTERNAL_ERROR`      | Unexpected failure                                               |
+| Status | Code                     | When                                                             |
+| ------ | ------------------------ | ---------------------------------------------------------------- |
+| 400    | `VALIDATION_ERROR`       | The request is malformed, or a field is missing or breaks a rule |
+| 401    | `UNAUTHENTICATED`        | The session is missing, unknown or expired                       |
+| 401    | `INVALID_CREDENTIALS`    | Wrong username or password, or a deactivated employee            |
+| 403    | `FORBIDDEN`              | A storekeeper calls an admin-only endpoint                       |
+| 404    | `NOT_FOUND`              | The route does not exist                                         |
+| 404    | `EMPLOYEE_NOT_FOUND`     | No employee has this id                                          |
+| 409    | `USERNAME_TAKEN`         | The username already exists, also on a deactivated employee      |
+| 409    | `CANNOT_DEACTIVATE_SELF` | An admin tries to deactivate themselves                          |
+| 429    | `TOO_MANY_ATTEMPTS`      | Login for this username is temporarily refused                   |
+| 500    | `INTERNAL_ERROR`         | Unexpected failure                                               |
 
 ## Decisions
 
