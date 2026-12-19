@@ -1,4 +1,4 @@
-import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 export const employees = sqliteTable("employees", {
   id: integer("id").primaryKey(),
@@ -30,3 +30,31 @@ export const products = sqliteTable("products", {
   deactivatedAt: integer("deactivated_at", { mode: "timestamp_ms" }),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
 });
+
+export const movements = sqliteTable(
+  "movements",
+  {
+    id: integer("id").primaryKey(),
+    productId: integer("product_id")
+      .notNull()
+      .references(() => products.id),
+    type: text("type", {
+      enum: ["receipt", "withdrawal", "adjustment"],
+    }).notNull(),
+    /**
+     * The change of the stock in whole thousandths of the unit, so a withdrawal
+     * is negative. The stock is the plain sum of these.
+     */
+    quantity: integer("quantity").notNull(),
+    /** Only withdrawals have one. */
+    reason: text("reason", { enum: ["sale", "damage", "loss", "other"] }),
+    comment: text("comment"),
+    employeeId: integer("employee_id")
+      .notNull()
+      .references(() => employees.id),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("movements_product_id_id_index").on(table.productId, table.id),
+  ],
+);

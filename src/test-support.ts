@@ -48,6 +48,14 @@ export async function logIn(
   return sessionCookie(response);
 }
 
+/** An app with a signed-in admin and a signed-in storekeeper. */
+export async function createAppWithBothRoles() {
+  const { app } = await createTestApp();
+  const admin = await logIn(app, ADMIN);
+  await request(app).post("/employees").set("Cookie", admin).send(STOREKEEPER);
+  return { app, admin, storekeeper: await logIn(app, STOREKEEPER) };
+}
+
 /** The status of GET /auth/me: 200 while the session works, 401 after it ends. */
 export async function meStatus(app: Express, cookie: string) {
   return (await request(app).get("/auth/me").set("Cookie", cookie)).status;

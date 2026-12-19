@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory tracking API for a small shop. Employees can sign in and out, and create and list products. An admin can also create and list employees, set their passwords, and deactivate and activate them.
+Inventory tracking API for a small shop. Employees can sign in and out, create and list products, and record receipts of goods. An admin can also create and list employees, set their passwords, and deactivate and activate them.
 
 Stack: TypeScript, Express, Drizzle ORM, SQLite.
 
@@ -92,12 +92,27 @@ Deactivating an employee ends all their sessions immediately, and a login then r
 | `GET /products`  | any employee | none           | 200, `products` |
 | `POST /products` | any employee | `name`, `unit` | 201, `product`  |
 
-A `product` has `id`, `sku`, `name` and `unit`. `products` is an array of all products in the order they were created.
+A `product` has `id`, `sku`, `name`, `unit` and `stock`, the quantity that the shop has now. `stock` is 0 until the first [movement](#stock-movements). `products` is an array of all products in the order they were created.
 
 - The system assigns the SKU: `P-` and the product id padded to six digits, for example `P-000001`. It never changes and is never reused.
 - A name has 1-200 characters in any script. Outer spaces are removed, and repeated spaces are reduced to one.
 - Names that differ only in letter case or extra spaces are the same name, so the second one is refused.
 - A unit is `pcs` (pieces), `kg` (kilograms), `l` (litres) or `m` (metres).
+
+## Stock movements
+
+| Endpoint                      | Access       | Request                        | Success                     |
+| ----------------------------- | ------------ | ------------------------------ | --------------------------- |
+| `POST /products/:id/receipts` | any employee | `quantity`, optional `comment` | 201, `movement` and `stock` |
+
+Stock changes only through movements. A receipt brings a quantity of one product into stock. The `stock` in the response is the new stock of that product.
+
+A `movement` has `id`, `type` (`receipt`), `quantity`, `reason` (`null` for a receipt), `comment`, `employee` (`id` and `username` of who recorded it) and `createdAt` (ISO 8601, UTC). The server sets the employee and the time.
+
+- A quantity is a JSON number greater than 0 and at most 1,000,000.
+- For `pcs` it must be a whole number. For other units it can have up to 3 decimal places. A more precise quantity is refused, not rounded.
+- A comment has at most 500 characters. Outer spaces are removed, and an empty comment is returned as `null`.
+- A request sent twice is recorded twice.
 
 ## Configuration
 
@@ -130,6 +145,7 @@ Error responses have this format, except for `/health`:
 | 403    | `FORBIDDEN`              | A storekeeper calls an admin-only endpoint                       |
 | 404    | `NOT_FOUND`              | The route does not exist                                         |
 | 404    | `EMPLOYEE_NOT_FOUND`     | No employee has this id                                          |
+| 404    | `PRODUCT_NOT_FOUND`      | No product has this id                                           |
 | 409    | `USERNAME_TAKEN`         | The username already exists, also on a deactivated employee      |
 | 409    | `CANNOT_DEACTIVATE_SELF` | An admin tries to deactivate themselves                          |
 | 409    | `PRODUCT_NAME_TAKEN`     | Another product has this name                                    |

@@ -1,7 +1,12 @@
 import type { Express } from "express";
 import request from "supertest";
 import { expect, test } from "vitest";
-import { ADMIN, createTestApp, logIn, STOREKEEPER } from "../test-support.ts";
+import {
+  ADMIN,
+  createAppWithBothRoles,
+  createTestApp,
+  logIn,
+} from "../test-support.ts";
 
 const APPLES = { name: "Apples", unit: "kg" };
 
@@ -11,14 +16,6 @@ function postProduct(app: Express, cookie: string, body?: object) {
 
 function getProducts(app: Express, cookie: string) {
   return request(app).get("/products").set("Cookie", cookie);
-}
-
-/** An app with a signed-in admin and a signed-in storekeeper. */
-async function createAppWithBothRoles() {
-  const { app } = await createTestApp();
-  const admin = await logIn(app, ADMIN);
-  await request(app).post("/employees").set("Cookie", admin).send(STOREKEEPER);
-  return { app, admin, storekeeper: await logIn(app, STOREKEEPER) };
 }
 
 test("both roles create products, which get consecutive SKUs", async () => {
@@ -37,6 +34,7 @@ test("both roles create products, which get consecutive SKUs", async () => {
       sku: "P-000001",
       name: "Apples",
       unit: "kg",
+      stock: 0,
     },
   });
   expect(second.status).toBe(201);
@@ -46,6 +44,7 @@ test("both roles create products, which get consecutive SKUs", async () => {
       sku: "P-000002",
       name: "Nails",
       unit: "pcs",
+      stock: 0,
     },
   });
 });
@@ -70,12 +69,14 @@ test("both roles list all products in the order they were created", async () => 
           sku: "P-000001",
           name: "Nails",
           unit: "pcs",
+          stock: 0,
         },
         {
           id: expect.any(Number),
           sku: "P-000002",
           name: "Apples",
           unit: "kg",
+          stock: 0,
         },
       ],
     });

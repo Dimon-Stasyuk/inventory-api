@@ -9,6 +9,9 @@ const migrationsFolder = join(import.meta.dirname, "../../drizzle");
 
 export type Db = ReturnType<typeof openDatabase>["db"];
 
+/** What a query needs: the database or a transaction. */
+export type Queryable = Pick<Db, "select">;
+
 /** Opens the SQLite database and applies pending migrations. */
 export function openDatabase(path: string) {
   mkdirSync(dirname(path), { recursive: true });

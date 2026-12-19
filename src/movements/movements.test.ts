@@ -1,0 +1,231 @@
+import type { Express } from "express";
+import request from "supertest";
+import { expect, test } from "vitest";
+import {
+  ADMIN,
+  createAppWithBothRoles,
+  createTestApp,
+  logIn,
+  STOREKEEPER,
+} from "../test-support.ts";
+
+function postReceipt(
+  app: Express,
+  cookie: string,
+  productId: number | string,
+  body?: object,
+) {
+  return request(app)
+    .post(`/products/${productId}/receipts`)
+    .set("Cookie", cookie)
+    .send(body);
+}
+
+/** Creates a product and returns its id. */
+async function createProduct(
+  app: Express,
+  cookie: string,
+  input: { name: string; unit: string },
+): Promise<number> {
+  const response = await request(app)
+    .post("/products")
+    .set("Cookie", cookie)
+    .send(input);
+  return response.body.product.id;
+}
+
+/** The stock of every product in the list, by product name. */
+async function getStocks(app: Express, cookie: string) {
+  const response = await request(app).get("/products").set("Cookie", cookie);
+  return Object.fromEntries(
+    response.body.products.map((product: { name: string; stock: number }) => [
+      product.name,
+      product.stock,
+    ]),
+  );
+}
+
+/** An app with a signed-in admin and one product without movements. */
+async function createAppWithProduct(unit: string) {
+  const { app } = await createTestApp();
+  const admin = await logIn(app, ADMIN);
+  const productId = await createProduct(app, admin, { name: "Apples", unit });
+  return { app, admin, productId };
+}
+
+test("both roles record receipts, which add up to the stock", async () => {
+  const { app, admin, storekeeper } = await createAppWithBothRoles();
+  const productId = await createProduct(app, admin, {
+    name: "Apples",
+    unit: "kg",
+  });
+
+  const before = Date.now();
+  const first = await postReceipt(app, admin, productId, { quantity: 10 });
+  const second = await postReceipt(app, storekeeper, productId, {
+    quantity: 2.5,
+    comment: "Delivered on Friday",
+  });
+  const after = Date.now();
+
+  expect(first.status).toBe(201);
+  expect(first.body).toEqual({
+    movement: {
+      id: expect.any(Number),
+      type: "receipt",
+      quantity: 10,
+      reason: null,
+      comment: null,
+      employee: { id: expect.any(Number), username: ADMIN.username },
+      createdAt: expect.any(String),
+    },
+    stock: 10,
+  });
+  expect(second.status).toBe(201);
+  expect(second.body).toEqual({
+    movement: {
+      id: expect.any(Number),
+      type: "receipt",
+      quantity: 2.5,
+      reason: null,
+      comment: "Delivered on Friday",
+      employee: { id: expect.any(Number), username: STOREKEEPER.username },
+      createdAt: expect.any(String),
+    },
+    stock: 12.5,
+  });
+  const { createdAt } = second.body.movement;
+  expect(new Date(createdAt).toISOString()).toBe(createdAt);
+  expect(Date.parse(createdAt)).toBeGreaterThanOrEqual(before);
+  expect(Date.parse(createdAt)).toBeLessThanOrEqual(after);
+  expect(await getStocks(app, admin)).toEqual({ Apples: 12.5 });
+});
+
+test("a receipt changes the stock of its own product only", async () => {
+  const { app, admin, productId } = await createAppWithProduct("kg");
+  const nailsId = await createProduct(app, admin, {
+    name: "Nails",
+    unit: "pcs",
+  });
+  await createProduct(app, admin, { name: "Rope", unit: "m" });
+  await postReceipt(app, admin, productId, { quantity: 5 });
+
+  const response = await postReceipt(app, admin, nailsId, { quantity: 300 });
+
+  expect(response.body.stock).toBe(300);
+  expect(await getStocks(app, admin)).toEqual({
+    Apples: 5,
+    Nails: 300,
+    Rope: 0,
+  });
+});
+
+test("receipts of 0.1 and 0.2 give a stock of exactly 0.3", async () => {
+  const { app, admin, productId } = await createAppWithProduct("kg");
+  await postReceipt(app, admin, productId, { quantity: 0.1 });
+
+  const response = await postReceipt(app, admin, productId, { quantity: 0.2 });
+
+  expect(response.body.stock).toBe(0.3);
+  expect(await getStocks(app, admin)).toEqual({ Apples: 0.3 });
+});
+
+test.each([
+  ["pcs", 1],
+  ["pcs", 1_000_000],
+  ["kg", 0.001],
+  ["kg", 1.005],
+  ["l", 4.35],
+  ["m", 999_999.999],
+  ["kg", 1_000_000],
+])("a receipt in %s accepts the quantity %d", async (unit, quantity) => {
+  const { app, admin, productId } = await createAppWithProduct(unit);
+
+  const response = await postReceipt(app, admin, productId, { quantity });
+
+  expect(response.status).toBe(201);
+  expect(response.body.movement.quantity).toBe(quantity);
+  expect(response.body.stock).toBe(quantity);
+});
+
+test.each([
+  ["no body", "kg", undefined],
+  ["a missing quantity", "kg", { comment: "Late" }],
+  ["a quantity that is a string", "kg", { quantity: "5" }],
+  ["a quantity that is null", "kg", { quantity: null }],
+  ["a quantity of 0", "kg", { quantity: 0 }],
+  ["a negative quantity", "kg", { quantity: -1 }],
+  ["a quantity over 1,000,000", "kg", { quantity: 1_000_000.001 }],
+  ["4 decimal places in kg", "kg", { quantity: 1.0005 }],
+  ["4 decimal places in l", "l", { quantity: 0.0001 }],
+  ["4 decimal places in m", "m", { quantity: 999_999.9999 }],
+  ["a fraction of a piece", "pcs", { quantity: 1.5 }],
+  ["a comment that is not a string", "kg", { quantity: 1, comment: 5 }],
+  [
+    "a comment of 501 characters",
+    "kg",
+    { quantity: 1, comment: "x".repeat(501) },
+  ],
+])(
+  "a receipt with %s responds 400 and leaves the stock unchanged",
+  async (_case, unit, body) => {
+    const { app, admin, productId } = await createAppWithProduct(unit);
+    await postReceipt(app, admin, productId, { quantity: 7 });
+
+    const response = await postReceipt(app, admin, productId, body);
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe("VALIDATION_ERROR");
+    expect(await getStocks(app, admin)).toEqual({ Apples: 7 });
+  },
+);
+
+test.each([
+  ["an empty one", "", null],
+  ["one of spaces only", " \n ", null],
+  ["null", null, null],
+  ["outer spaces", "  Two boxes ", "Two boxes"],
+  ["500 characters", "я".repeat(500), "я".repeat(500)],
+  ["500 characters outside the BMP", "🍏".repeat(500), "🍏".repeat(500)],
+])("a comment can be %s", async (_case, comment, returned) => {
+  const { app, admin, productId } = await createAppWithProduct("kg");
+
+  const response = await postReceipt(app, admin, productId, {
+    quantity: 1,
+    comment,
+  });
+
+  expect(response.status).toBe(201);
+  expect(response.body.movement.comment).toBe(returned);
+});
+
+test.each(["999", "0", "abc", "1.5"])(
+  "a receipt for the unknown product %s responds 404",
+  async (id) => {
+    const { app, admin } = await createAppWithProduct("kg");
+
+    const response = await postReceipt(app, admin, id, { quantity: 1 });
+
+    expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe("PRODUCT_NOT_FOUND");
+    expect(await getStocks(app, admin)).toEqual({ Apples: 0 });
+  },
+);
+
+test("invalid input is reported before an unknown product", async () => {
+  const { app, admin } = await createAppWithProduct("kg");
+
+  const response = await postReceipt(app, admin, "abc", { quantity: 0 });
+
+  expect(response.status).toBe(400);
+});
+
+test("a receipt without a session responds 401", async () => {
+  const { app, admin, productId } = await createAppWithProduct("kg");
+
+  const response = await postReceipt(app, "", productId, { quantity: 1 });
+
+  expect(response.status).toBe(401);
+  expect(response.body.error.code).toBe("UNAUTHENTICATED");
+  expect(await getStocks(app, admin)).toEqual({ Apples: 0 });
+});
