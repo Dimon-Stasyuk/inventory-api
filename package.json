@@ -11,6 +11,7 @@
     "dev": "node --watch --env-file-if-exists=.env src/server.ts",
     "start": "node --env-file-if-exists=.env src/server.ts",
     "admin:create": "node --env-file-if-exists=.env src/commands/create-admin.main.ts",
+    "employee:set-password": "node --env-file-if-exists=.env src/commands/set-password.main.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",

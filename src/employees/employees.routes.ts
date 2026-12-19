@@ -5,9 +5,11 @@ import { readBodyField } from "../request-body.ts";
 import {
   createEmployee,
   listEmployees,
+  parseEmployeeId,
   parsePassword,
   parseRole,
   parseUsername,
+  setEmployeePassword,
   toEmployeeBody,
 } from "./employees.ts";
 
@@ -26,6 +28,20 @@ export function employeeRoutes(db: Db) {
     });
     res.status(201).json({ employee: toEmployeeBody(employee) });
   });
+
+  router.put(
+    "/employees/:id/password",
+    requireAdmin,
+    express.json(),
+    async (req, res) => {
+      await setEmployeePassword(
+        db,
+        parseEmployeeId(req.params.id),
+        parsePassword(readBodyField(req.body, "password")),
+      );
+      res.status(204).end();
+    },
+  );
 
   return router;
 }

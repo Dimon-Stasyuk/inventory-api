@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory tracking API for a small shop. Employees can sign in and out, and an admin can create and list employees. There are no stock endpoints yet.
+Inventory tracking API for a small shop. Employees can sign in and out, and an admin can create and list employees and set their passwords. There are no stock endpoints yet.
 
 Stack: TypeScript, Express, Drizzle ORM, SQLite.
 
@@ -20,18 +20,21 @@ npm run dev
 
 ## Commands
 
-| Command                | Purpose                                      |
-| ---------------------- | -------------------------------------------- |
-| `npm run dev`          | Start the server and restart it on changes   |
-| `npm start`            | Start the server                             |
-| `npm run admin:create` | Create an admin                              |
-| `npm test`             | Run the tests                                |
-| `npm run typecheck`    | Check types                                  |
-| `npm run lint`         | Check formatting and lint rules              |
-| `npm run format`       | Fix formatting and safe lint problems        |
-| `npm run db:generate`  | Generate a migration from `src/db/schema.ts` |
+| Command                         | Purpose                                      |
+| ------------------------------- | -------------------------------------------- |
+| `npm run dev`                   | Start the server and restart it on changes   |
+| `npm start`                     | Start the server                             |
+| `npm run admin:create`          | Create an admin                              |
+| `npm run employee:set-password` | Set an employee's password                   |
+| `npm test`                      | Run the tests                                |
+| `npm run typecheck`             | Check types                                  |
+| `npm run lint`                  | Check formatting and lint rules              |
+| `npm run format`                | Fix formatting and safe lint problems        |
+| `npm run db:generate`           | Generate a migration from `src/db/schema.ts` |
 
-`admin:create` also works when admins already exist. It needs an interactive terminal, because it asks for the password with hidden input. It uses the same configuration as the server, applies pending migrations first, and can run while the server is running. On invalid input or a taken username, it prints the reason, changes nothing and exits with a non-zero code.
+`admin:create` also works when admins already exist. `employee:set-password` asks for the username of an existing employee and a new password, and ends all their sessions. It restores access when the only admin forgets their password.
+
+Both commands need an interactive terminal, because they ask for the password twice with hidden input. They use the same configuration as the server, apply pending migrations first, and can run while the server is running. On invalid input, a taken username or an unknown employee, they print the reason, change nothing and exit with a non-zero code.
 
 ## Signing in and out
 
@@ -66,12 +69,15 @@ Endpoints are available to both roles by default. To make one admin-only, put `r
 
 ## Managing employees
 
-| Endpoint          | Access | Request                        | Success          |
-| ----------------- | ------ | ------------------------------ | ---------------- |
-| `GET /employees`  | admin  | none                           | 200, `employees` |
-| `POST /employees` | admin  | `username`, `password`, `role` | 201, `employee`  |
+| Endpoint                      | Access | Request                        | Success          |
+| ----------------------------- | ------ | ------------------------------ | ---------------- |
+| `GET /employees`              | admin  | none                           | 200, `employees` |
+| `POST /employees`             | admin  | `username`, `password`, `role` | 201, `employee`  |
+| `PUT /employees/:id/password` | admin  | `password`                     | 204              |
 
 A new employee can sign in right away. The username is stored in lower case, so `Ivan` and `ivan` are the same username. `employees` is an array of all employees, in the order they were created.
+
+Setting a password ends all sessions of that employee, so an admin who changes their own password is signed out too. The new password follows the same rules as in [Signing in and out](#signing-in-and-out).
 
 ## Configuration
 
@@ -103,6 +109,7 @@ Error responses have this format, except for `/health`:
 | 401    | `INVALID_CREDENTIALS` | Wrong username or password                                       |
 | 403    | `FORBIDDEN`           | A storekeeper calls an admin-only endpoint                       |
 | 404    | `NOT_FOUND`           | The route does not exist                                         |
+| 404    | `EMPLOYEE_NOT_FOUND`  | No employee has this id                                          |
 | 409    | `USERNAME_TAKEN`      | The username already exists                                      |
 | 429    | `TOO_MANY_ATTEMPTS`   | Login for this username is temporarily refused                   |
 | 500    | `INTERNAL_ERROR`      | Unexpected failure                                               |

@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { hashPassword } from "../auth/password.ts";
 import type { Db } from "../db/client.ts";
-import { employees } from "../db/schema.ts";
+import { employees, sessions } from "../db/schema.ts";
 import { ApiError, validationError } from "../errors.ts";
 
 export type Employee = typeof employees.$inferSelect;
@@ -32,6 +32,18 @@ export function parseRole(value: unknown) {
     );
   }
   return role;
+}
+
+/** Parses an id from a URL. A value that cannot be an id is an unknown one. */
+export function parseEmployeeId(value: unknown) {
+  if (typeof value !== "string" || !/^[1-9][0-9]*$/.test(value)) {
+    throw employeeNotFound();
+  }
+  return Number(value);
+}
+
+export function employeeNotFound() {
+  return new ApiError(404, "EMPLOYEE_NOT_FOUND", "There is no such employee");
 }
 
 export function normalizeUsername(username: string) {
@@ -74,6 +86,29 @@ export async function createEmployee(
     throw new ApiError(409, "USERNAME_TAKEN", "This username is taken");
   }
   return employee;
+}
+
+/**
+ * Also ends all sessions of the employee. Takes a password that has already
+ * been parsed.
+ */
+export async function setEmployeePassword(
+  db: Db,
+  id: number,
+  password: string,
+) {
+  const passwordHash = await hashPassword(password);
+  db.transaction((tx) => {
+    const { changes } = tx
+      .update(employees)
+      .set({ passwordHash })
+      .where(eq(employees.id, id))
+      .run();
+    if (changes === 0) {
+      throw employeeNotFound();
+    }
+    tx.delete(sessions).where(eq(sessions.employeeId, id)).run();
+  });
 }
 
 /** The employee as responses show them, without the password hash. */

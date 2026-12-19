@@ -28,25 +28,42 @@ export async function logIn(
 
   const token = randomBytes(32).toString("base64url");
   const now = Date.now();
-  db.transaction((tx) => {
-    tx.delete(sessions)
-      .where(lte(sessions.expiresAt, new Date(now)))
-      .run();
-    if (currentToken) {
+  const started = db.transaction(
+    (tx) => {
+      // The password can change while it is being checked. A session started
+      // after that would outlive the change.
+      const current = tx
+        .select({ passwordHash: employees.passwordHash })
+        .from(employees)
+        .where(eq(employees.id, employee.id))
+        .get();
+      if (current?.passwordHash !== employee.passwordHash) {
+        return false;
+      }
+
       tx.delete(sessions)
-        .where(eq(sessions.tokenHash, hashToken(currentToken)))
+        .where(lte(sessions.expiresAt, new Date(now)))
         .run();
-    }
-    tx.insert(sessions)
-      .values({
-        tokenHash: hashToken(token),
-        employeeId: employee.id,
-        expiresAt: new Date(now + SESSION_LIFETIME_MS),
-        createdAt: new Date(now),
-      })
-      .run();
-  });
-  return { employee, token };
+      if (currentToken) {
+        tx.delete(sessions)
+          .where(eq(sessions.tokenHash, hashToken(currentToken)))
+          .run();
+      }
+      tx.insert(sessions)
+        .values({
+          tokenHash: hashToken(token),
+          employeeId: employee.id,
+          expiresAt: new Date(now + SESSION_LIFETIME_MS),
+          createdAt: new Date(now),
+        })
+        .run();
+      return true;
+    },
+    // Locks the database before the check, because a command in another process
+    // can change the password too.
+    { behavior: "immediate" },
+  );
+  return started ? { employee, token } : undefined;
 }
 
 export function findSessionEmployee(db: Db, token: string) {
