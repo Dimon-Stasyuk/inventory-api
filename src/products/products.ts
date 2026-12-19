@@ -81,7 +81,7 @@ function selectProducts(db: Queryable) {
 }
 
 /** All products, in the order they were created. */
-export function listProducts(db: Queryable): Product[] {
+export function listProducts(db: Db): Product[] {
   return selectProducts(db).orderBy(products.id).all();
 }
 

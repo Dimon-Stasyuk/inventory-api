@@ -2,8 +2,8 @@ import type { Db } from "../db/client.ts";
 import { movements } from "../db/schema.ts";
 import type { Employee } from "../employees/employees.ts";
 import { validationError } from "../errors.ts";
-import { getProduct, type Product } from "../products/products.ts";
-import { fromThousandths } from "../quantity.ts";
+import { getProduct } from "../products/products.ts";
+import { checkQuantitySuitsUnit, fromThousandths } from "../quantity.ts";
 
 /** A movement with its author. */
 export type Movement = typeof movements.$inferSelect & {
@@ -21,13 +21,6 @@ export function parseComment(value: unknown) {
     throw validationError("comment must be text of at most 500 characters");
   }
   return comment || null;
-}
-
-/** Takes a quantity in thousandths. */
-function checkQuantitySuitsUnit(quantity: number, unit: Product["unit"]) {
-  if (unit === "pcs" && quantity % 1000 !== 0) {
-    throw validationError("quantity must be a whole number for pcs");
-  }
 }
 
 /**

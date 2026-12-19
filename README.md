@@ -111,7 +111,7 @@ A `movement` has `id`, `type` (`receipt`), `quantity`, `reason` (`null` for a re
 
 - A quantity is a JSON number greater than 0 and at most 1,000,000.
 - For `pcs` it must be a whole number. For other units it can have up to 3 decimal places. A more precise quantity is refused, not rounded.
-- A comment has at most 500 characters. Outer spaces are removed, and an empty comment is returned as `null`.
+- A comment has at most 500 characters. Outer spaces are removed, and an empty comment is returned as `null`. Sending `null` is the same as sending no comment.
 - A request sent twice is recorded twice.
 
 ## Configuration

@@ -218,6 +218,16 @@ test("invalid input is reported before an unknown product", async () => {
   const response = await postReceipt(app, admin, "abc", { quantity: 0 });
 
   expect(response.status).toBe(400);
+  expect(response.body.error.code).toBe("VALIDATION_ERROR");
+});
+
+test("a fraction for an unknown product responds 404, as its unit is unknown", async () => {
+  const { app, admin } = await createAppWithProduct("pcs");
+
+  const response = await postReceipt(app, admin, 999, { quantity: 1.5 });
+
+  expect(response.status).toBe(404);
+  expect(response.body.error.code).toBe("PRODUCT_NOT_FOUND");
 });
 
 test("a receipt without a session responds 401", async () => {

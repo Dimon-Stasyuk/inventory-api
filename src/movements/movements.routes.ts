@@ -9,10 +9,12 @@ export function movementRoutes(db: Db) {
   const router = Router();
 
   router.post("/products/:id/receipts", express.json(), (req, res) => {
+    // Before the id, so that bad input gets 400 whatever the id is.
+    const quantity = parseQuantity(readBodyField(req.body, "quantity"));
+    const comment = parseComment(readBodyField(req.body, "comment"));
     const { movement, stock } = recordReceipt(db, {
-      // The id comes last, so that bad input gets 400 whatever the id is.
-      quantity: parseQuantity(readBodyField(req.body, "quantity")),
-      comment: parseComment(readBodyField(req.body, "comment")),
+      quantity,
+      comment,
       productId: parseProductId(req.params.id),
       employee: res.locals.employee,
     });
