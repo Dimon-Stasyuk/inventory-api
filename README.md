@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory tracking API for a small shop. Employees can sign in and out, and an admin can create and list employees, set their passwords, and deactivate and activate them. There are no stock endpoints yet.
+Inventory tracking API for a small shop. Employees can sign in and out, and create and list products. An admin can also create and list employees, set their passwords, and deactivate and activate them.
 
 Stack: TypeScript, Express, Drizzle ORM, SQLite.
 
@@ -85,6 +85,20 @@ Setting a password ends all sessions of that employee, so an admin who changes t
 
 Deactivating an employee ends all their sessions immediately, and a login then responds as if the password were wrong. Their record stays, and their username stays taken. After activation they sign in with their existing password. Both actions succeed and change nothing when the employee already has that status. Admins cannot deactivate themselves, so there is always an active admin.
 
+## Products
+
+| Endpoint         | Access       | Request        | Success         |
+| ---------------- | ------------ | -------------- | --------------- |
+| `GET /products`  | any employee | none           | 200, `products` |
+| `POST /products` | any employee | `name`, `unit` | 201, `product`  |
+
+A `product` has `id`, `sku`, `name` and `unit`. `products` is an array of all products in the order they were created.
+
+- The system assigns the SKU: `P-` and the product id padded to six digits, for example `P-000001`. It never changes and is never reused.
+- A name has 1-200 characters in any script. Outer spaces are removed, and repeated spaces are reduced to one.
+- Names that differ only in letter case or extra spaces are the same name, so the second one is refused.
+- A unit is `pcs` (pieces), `kg` (kilograms), `l` (litres) or `m` (metres).
+
 ## Configuration
 
 Set environment variables, or copy `.env.example` to `.env`.
@@ -118,6 +132,7 @@ Error responses have this format, except for `/health`:
 | 404    | `EMPLOYEE_NOT_FOUND`     | No employee has this id                                          |
 | 409    | `USERNAME_TAKEN`         | The username already exists, also on a deactivated employee      |
 | 409    | `CANNOT_DEACTIVATE_SELF` | An admin tries to deactivate themselves                          |
+| 409    | `PRODUCT_NAME_TAKEN`     | Another product has this name                                    |
 | 429    | `TOO_MANY_ATTEMPTS`      | Login for this username is temporarily refused                   |
 | 500    | `INTERNAL_ERROR`         | Unexpected failure                                               |
 
