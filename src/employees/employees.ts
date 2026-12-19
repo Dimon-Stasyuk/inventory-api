@@ -24,7 +24,7 @@ export function parsePassword(value: unknown) {
   return value;
 }
 
-function normalizeUsername(username: string) {
+export function normalizeUsername(username: string) {
   // Only Latin letters: toLowerCase() on the whole string would also turn some
   // other characters into Latin ones.
   return username.replace(/[A-Z]/g, (letter) => letter.toLowerCase());

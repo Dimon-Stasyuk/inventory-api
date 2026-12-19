@@ -46,6 +46,8 @@ Request and response bodies are JSON. An `employee` has `id`, `username` and `ro
 - A username has 3-32 Latin letters, digits, `.`, `_` or `-`, in any letter case. A password has 12-128 characters.
 - A session lasts seven days from login, and activity does not extend it. An employee can have several sessions at once.
 - Logout ends only the current session. A successful login with a valid session cookie replaces that session with a new one.
+- After 5 consecutive failed logins for one username, login for it responds 429 for 1 minute, even with the correct password. The `Retry-After` header holds the number of seconds to wait. Unknown usernames are limited in the same way.
+- A successful login or the end of that minute resets the count. Fewer than 5 failures are forgotten 15 minutes after the last one. The counts are kept in memory, so a restart resets them too.
 - Each successful login deletes expired sessions from the database.
 - The `session` cookie is `Secure`, so browsers need HTTPS, except on `http://localhost` in Chrome and Firefox. The frontend must have the same origin as the API.
 
@@ -82,6 +84,7 @@ Error responses have this format, except for `/health`:
 | 401    | `UNAUTHENTICATED`     | The session is missing, unknown or expired      |
 | 401    | `INVALID_CREDENTIALS` | Wrong username or password                      |
 | 404    | `NOT_FOUND`           | The route does not exist                        |
+| 429    | `TOO_MANY_ATTEMPTS`   | Login for this username is temporarily refused  |
 | 500    | `INTERNAL_ERROR`      | Unexpected failure                              |
 
 ## Decisions
