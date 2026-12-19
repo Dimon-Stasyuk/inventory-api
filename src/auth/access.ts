@@ -1,4 +1,4 @@
-import type { RequestHandler } from "express";
+import type { RequestHandler, Response } from "express";
 import type { Db } from "../db/client.ts";
 import type { Employee } from "../employees/employees.ts";
 import { ApiError } from "../errors.ts";
@@ -18,15 +18,28 @@ declare global {
 
 export function requireSession(db: Db): RequestHandler {
   return (req, res, next) => {
-    const token = readSessionCookie(req);
-    const employee = token && findSessionEmployee(db, token);
-    if (!employee) {
-      throw new ApiError(401, "UNAUTHENTICATED", "Sign in to continue");
-    }
-    res.locals.employee = employee;
+    const token = readSessionCookie(req) ?? "";
+    res.locals.employee = getSessionEmployee(db, token);
     res.locals.sessionToken = token;
     next();
   };
+}
+
+/**
+ * Checks that the session has not ended since the request started. A write that
+ * happens after waiting, for example for the body or for hashing, needs this:
+ * the employee may have been deactivated in the meantime.
+ */
+export function recheckSession(db: Db, res: Response) {
+  getSessionEmployee(db, res.locals.sessionToken);
+}
+
+function getSessionEmployee(db: Db, token: string) {
+  const employee = findSessionEmployee(db, token);
+  if (!employee) {
+    throw new ApiError(401, "UNAUTHENTICATED", "Sign in to continue");
+  }
+  return employee;
 }
 
 /** Goes before anything that reads the input, so the role is checked first. */

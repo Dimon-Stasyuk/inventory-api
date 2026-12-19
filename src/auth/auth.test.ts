@@ -144,3 +144,20 @@ test("the session is found among other cookies", async () => {
 
   expect(response.status).toBe(200);
 });
+
+test("only Latin letters are matched in any case", async () => {
+  const { app } = await createTestApp();
+  const cookie = await logIn(app, ADMIN);
+  const password = "karl-password";
+  await request(app)
+    .post("/employees")
+    .set("Cookie", cookie)
+    .send({ username: "karl", password, role: "storekeeper" });
+
+  // U+212A, the Kelvin sign, becomes a Latin "k" in Unicode lower case.
+  const login = await request(app)
+    .post("/auth/login")
+    .send({ username: "\u212Aarl", password });
+
+  expect(login.status).toBe(401);
+});

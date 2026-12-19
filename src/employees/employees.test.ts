@@ -1,3 +1,6 @@
+import { once } from "node:events";
+import { request as httpRequest, type IncomingMessage } from "node:http";
+import type { AddressInfo } from "node:net";
 import type { Express } from "express";
 import request from "supertest";
 import { expect, test } from "vitest";
@@ -272,3 +275,59 @@ test("a storekeeper's malformed JSON is refused by role", async () => {
 
   expect(response.status).toBe(403);
 });
+
+test.each([
+  ["POST", "/employees", "ivan"],
+  ["PUT", "/employees/1/password", ADMIN.username],
+])(
+  "an admin deactivated during %s %s cannot finish it",
+  async (method, path, username) => {
+    const { app } = await createTestApp();
+    const asAdmin = client(app, await logIn(app, ADMIN));
+    const leaving = { username: "maria", password: "maria-password" };
+    const created = await asAdmin("post", "/employees", {
+      ...leaving,
+      role: "admin",
+    });
+    const cookie = await logIn(app, leaving);
+    const body = JSON.stringify({
+      username: "ivan",
+      password: "another-password",
+      role: "admin",
+    });
+
+    const server = app.listen(0);
+    try {
+      await once(server, "listening");
+      const pending = httpRequest({
+        port: (server.address() as AddressInfo).port,
+        method,
+        path,
+        headers: {
+          Cookie: cookie,
+          "Content-Type": "application/json",
+          "Content-Length": Buffer.byteLength(body),
+          Expect: "100-continue",
+        },
+      });
+      const responded = once(pending, "response");
+      pending.flushHeaders();
+      // The server has checked the session and waits for the body.
+      await once(pending, "continue");
+      await asAdmin(
+        "post",
+        `/employees/${created.body.employee.id}/deactivate`,
+      );
+      pending.end(body);
+
+      const [response] = (await responded) as [IncomingMessage];
+      response.resume();
+      expect(response.statusCode).toBe(401);
+    } finally {
+      server.close();
+    }
+    expect((await tryLogin(app, username, "another-password")).status).toBe(
+      401,
+    );
+  },
+);

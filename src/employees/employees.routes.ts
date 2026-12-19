@@ -1,5 +1,5 @@
 import express, { Router } from "express";
-import { requireAdmin } from "../auth/access.ts";
+import { recheckSession, requireAdmin } from "../auth/access.ts";
 import type { Db } from "../db/client.ts";
 import { ApiError } from "../errors.ts";
 import { bodyField } from "../request-body.ts";
@@ -25,11 +25,14 @@ export function employeeRoutes(db: Db) {
   });
 
   router.post("/employees", requireAdmin, express.json(), async (req, res) => {
-    const employee = await createEmployee(db, {
+    const input = {
       username: parseUsername(bodyField(req.body, "username")),
       password: parsePassword(bodyField(req.body, "password")),
       role: parseRole(bodyField(req.body, "role")),
-    });
+    };
+    const employee = await createEmployee(db, input, () =>
+      recheckSession(db, res),
+    );
     res.status(201).json({ employee: toManagedEmployeeBody(employee) });
   });
 
@@ -39,7 +42,9 @@ export function employeeRoutes(db: Db) {
     express.json(),
     async (req, res) => {
       const password = parsePassword(bodyField(req.body, "password"));
-      await setPassword(db, parseId(req.params.id), password);
+      await setPassword(db, parseId(req.params.id), password, () =>
+        recheckSession(db, res),
+      );
       res.status(204).end();
     },
   );

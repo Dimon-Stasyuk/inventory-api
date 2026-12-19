@@ -14,7 +14,7 @@ npm run admin:create
 npm run dev
 ```
 
-`npm run admin:create` asks for the username and password of the first admin. There is no default account and no public registration. The admin creates the other employees through the API.
+`npm run admin:create` asks for the username and password of the first admin. There is no default admin and no public registration. The admin creates the other employees through the API.
 
 `GET http://localhost:3000/health` responds `200 {"status":"ok"}`, or `503 {"status":"error"}` when the database is unavailable.
 
@@ -58,7 +58,7 @@ Request and response bodies are JSON. An employee has `id`, `username` and `role
 
 ### Adding endpoints
 
-Routes mounted after `requireSession` in `src/app.ts` require a session. To make one admin-only, put `requireAdmin` first in the route, before `express.json()`, so that the role is checked before the input.
+Routes mounted after `requireSession` in `src/app.ts` require a session. To make one admin-only, put `requireAdmin` first in the route, before `express.json()`, so that the role is checked before the input. If the route writes after waiting for the body or other work, call `recheckSession` in the same transaction as the write: the employee may have been deactivated in the meantime.
 
 ## Configuration
 

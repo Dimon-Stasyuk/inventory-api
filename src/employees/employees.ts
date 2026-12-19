@@ -33,7 +33,9 @@ export function parseRole(value: unknown): Role {
 }
 
 export function normalizeUsername(username: string) {
-  return username.toLowerCase();
+  // Only Latin letters: toLowerCase() on the whole string would also turn some
+  // other characters into Latin ones.
+  return username.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 }
 
 export function employeeNotFound(message = "No employee has this id") {
@@ -52,43 +54,65 @@ export function listEmployees(db: Db) {
   return db.select().from(employees).orderBy(employees.id).all();
 }
 
-/** Takes a username and password that have already been parsed. */
+/**
+ * Takes a username and password that have already been parsed. `authorize` runs
+ * in the same transaction as the write and throws to prevent it.
+ */
 export async function createEmployee(
   db: Db,
   input: { username: string; password: string; role: Role },
+  authorize?: () => void,
 ): Promise<Employee> {
   const passwordHash = await hashPassword(input.password);
-  const employee = db
-    .insert(employees)
-    .values({
-      username: input.username,
-      passwordHash,
-      role: input.role,
-      createdAt: new Date(),
-    })
-    .onConflictDoNothing({ target: employees.username })
-    .returning()
-    .get();
+  const employee = db.transaction(
+    (tx) => {
+      authorize?.();
+      return tx
+        .insert(employees)
+        .values({
+          username: input.username,
+          passwordHash,
+          role: input.role,
+          createdAt: new Date(),
+        })
+        .onConflictDoNothing({ target: employees.username })
+        .returning()
+        .get();
+    },
+    { behavior: "immediate" },
+  );
   if (!employee) {
     throw new ApiError(409, "USERNAME_TAKEN", "This username is taken");
   }
   return employee;
 }
 
-/** Takes a parsed password. Ends all sessions of the employee. */
-export async function setPassword(db: Db, id: number, password: string) {
+/**
+ * Takes a parsed password. Ends all sessions of the employee. `authorize` runs
+ * in the same transaction as the write and throws to prevent it.
+ */
+export async function setPassword(
+  db: Db,
+  id: number,
+  password: string,
+  authorize?: () => void,
+) {
   const passwordHash = await hashPassword(password);
-  db.transaction((tx) => {
-    const { changes } = tx
-      .update(employees)
-      .set({ passwordHash })
-      .where(eq(employees.id, id))
-      .run();
-    if (changes === 0) {
-      throw employeeNotFound();
-    }
-    tx.delete(sessions).where(eq(sessions.employeeId, id)).run();
-  });
+  db.transaction(
+    (tx) => {
+      authorize?.();
+      const { changes } = tx
+        .update(employees)
+        .set({ passwordHash })
+        .where(eq(employees.id, id))
+        .run();
+      if (changes === 0) {
+        throw employeeNotFound();
+      }
+      tx.delete(sessions).where(eq(sessions.employeeId, id)).run();
+    },
+    { behavior: "immediate" },
+  );
 }
 
 /** Ends all sessions of the employee. */
