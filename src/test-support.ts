@@ -44,9 +44,9 @@ export async function logIn(
 // The cookie is Secure and the tests use plain HTTP, so a supertest agent
 // would not send it back: the tests pass it explicitly.
 export function sessionCookie(response: request.Response) {
-  return setCookie(response).split(";")[0] ?? "";
+  return setCookieHeader(response).split(";")[0] ?? "";
 }
 
-export function setCookie(response: request.Response) {
+export function setCookieHeader(response: request.Response) {
   return response.get("Set-Cookie")?.[0] ?? "";
 }

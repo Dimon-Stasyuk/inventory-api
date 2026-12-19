@@ -3,14 +3,14 @@ import type { Db } from "../db/client.ts";
 import { toEmployeeBody } from "../employees/employees.ts";
 import { ApiError, validationError } from "../errors.ts";
 import { setSessionCookie } from "./session-cookie.ts";
-import { startSession } from "./sessions.ts";
+import { logIn } from "./sessions.ts";
 
 /** Login works without a session, so it is mounted before `requireSession`. */
 export function loginRoutes(db: Db) {
   const router = Router();
 
   router.post("/auth/login", express.json(), async (req, res) => {
-    const session = await startSession(db, {
+    const session = await logIn(db, {
       username: parseNonEmptyString(req.body, "username"),
       password: parseNonEmptyString(req.body, "password"),
     });

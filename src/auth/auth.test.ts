@@ -7,7 +7,7 @@ import {
   logIn,
   prepared,
   sessionCookie,
-  setCookie,
+  setCookieHeader,
 } from "../test-support.ts";
 
 test("an employee logs in and the session cookie identifies them", async () => {
@@ -62,7 +62,7 @@ test("the session cookie is limited to this origin, HTTPS and seven days", async
 
   const login = await request(app).post("/auth/login").send(ADMIN);
 
-  const attributes = setCookie(login).split("; ").slice(1);
+  const attributes = setCookieHeader(login).split("; ").slice(1);
   expect(attributes).toEqual(
     expect.arrayContaining([
       "HttpOnly",

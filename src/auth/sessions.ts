@@ -7,8 +7,8 @@ import { hashPassword, verifyPassword } from "./password.ts";
 
 export const SESSION_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 
-/** Returns undefined when the credentials are wrong. */
-export async function startSession(
+/** Starts a session, or returns undefined when the credentials are wrong. */
+export async function logIn(
   db: Db,
   credentials: { username: string; password: string },
 ) {
