@@ -2,18 +2,23 @@ import express, { Router } from "express";
 import type { Db } from "../db/client.ts";
 import { toEmployeeBody } from "../employees/employees.ts";
 import { ApiError, validationError } from "../errors.ts";
-import { setSessionCookie } from "./session-cookie.ts";
-import { logIn } from "./sessions.ts";
+import {
+  clearSessionCookie,
+  readSessionCookie,
+  setSessionCookie,
+} from "./session-cookie.ts";
+import { endSession, logIn } from "./sessions.ts";
 
 /** Login works without a session, so it is mounted before `requireSession`. */
 export function loginRoutes(db: Db) {
   const router = Router();
 
   router.post("/auth/login", express.json(), async (req, res) => {
-    const session = await logIn(db, {
+    const credentials = {
       username: parseNonEmptyString(req.body, "username"),
       password: parseNonEmptyString(req.body, "password"),
-    });
+    };
+    const session = await logIn(db, credentials, readSessionCookie(req));
     if (!session) {
       throw new ApiError(
         401,
@@ -29,8 +34,14 @@ export function loginRoutes(db: Db) {
   return router;
 }
 
-export function authRoutes() {
+export function authRoutes(db: Db) {
   const router = Router();
+
+  router.post("/auth/logout", (_req, res) => {
+    endSession(db, res.locals.sessionToken);
+    clearSessionCookie(res);
+    res.status(204).end();
+  });
 
   router.get("/auth/me", (_req, res) => {
     res.json({ employee: toEmployeeBody(res.locals.employee) });

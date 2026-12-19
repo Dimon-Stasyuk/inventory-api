@@ -13,7 +13,7 @@ export function createApp(db: Db) {
 
   // Everything below requires a session.
   app.use(requireSession(db));
-  app.use(authRoutes());
+  app.use(authRoutes(db));
 
   app.use(notFoundHandler);
   app.use(errorHandler);

@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory tracking API for a small shop. Employees can sign in. There are no stock endpoints yet.
+Inventory tracking API for a small shop. Employees can sign in and out. There are no stock endpoints yet.
 
 Stack: TypeScript, Express, Drizzle ORM, SQLite.
 
@@ -33,17 +33,20 @@ npm run dev
 
 `admin:create` also works when admins already exist. It needs an interactive terminal, because it asks for the password with hidden input. It uses the same configuration as the server, applies pending migrations first, and can run while the server is running. On invalid input or a taken username, it prints the reason, changes nothing and exits with a non-zero code.
 
-## Signing in
+## Signing in and out
 
-| Endpoint           | Access       | Request                | Success                          |
-| ------------------ | ------------ | ---------------------- | -------------------------------- |
-| `POST /auth/login` | public       | `username`, `password` | 200, `employee`, sets the cookie |
-| `GET /auth/me`     | any employee | none                   | 200, `employee`                  |
+| Endpoint            | Access       | Request                | Success                          |
+| ------------------- | ------------ | ---------------------- | -------------------------------- |
+| `POST /auth/login`  | public       | `username`, `password` | 200, `employee`, sets the cookie |
+| `POST /auth/logout` | any employee | none                   | 204, clears the cookie           |
+| `GET /auth/me`      | any employee | none                   | 200, `employee`                  |
 
 Request and response bodies are JSON. An `employee` has `id`, `username` and `role` (`admin` or `storekeeper`).
 
 - A username has 3-32 Latin letters, digits, `.`, `_` or `-`, in any letter case. A password has 12-128 characters.
 - A session lasts seven days from login, and activity does not extend it. An employee can have several sessions at once.
+- Logout ends only the current session. A successful login with a valid session cookie replaces that session with a new one.
+- Each successful login deletes expired sessions from the database.
 - The `session` cookie is `Secure`, so browsers need HTTPS, except on `http://localhost` in Chrome and Firefox. The frontend must have the same origin as the API.
 
 ### Default access rule

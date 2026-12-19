@@ -5,6 +5,7 @@ import {
   ADMIN,
   createTestApp,
   logIn,
+  meStatus,
   prepared,
   sessionCookie,
   setCookieHeader,
@@ -146,4 +147,32 @@ test("the session is found among other cookies", async () => {
     .set("Cookie", `theme=dark; ${cookie}; last_session=1`);
 
   expect(response.status).toBe(200);
+});
+
+test("a login with a valid session cookie replaces that session", async () => {
+  const { app } = await createTestApp();
+  const otherDevice = await logIn(app, ADMIN);
+  const old = await logIn(app, ADMIN);
+
+  const login = await request(app)
+    .post("/auth/login")
+    .set("Cookie", old)
+    .send(ADMIN);
+
+  expect(await meStatus(app, sessionCookie(login))).toBe(200);
+  expect(await meStatus(app, old)).toBe(401);
+  expect(await meStatus(app, otherDevice)).toBe(200);
+});
+
+test("a failed login keeps the current session", async () => {
+  const { app } = await createTestApp();
+  const cookie = await logIn(app, ADMIN);
+
+  const login = await request(app)
+    .post("/auth/login")
+    .set("Cookie", cookie)
+    .send({ ...ADMIN, password: "wrong" });
+
+  expect(login.status).toBe(401);
+  expect(await meStatus(app, cookie)).toBe(200);
 });

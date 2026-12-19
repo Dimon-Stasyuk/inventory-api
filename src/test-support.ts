@@ -41,6 +41,11 @@ export async function logIn(
   return sessionCookie(response);
 }
 
+/** The status of GET /auth/me: 200 while the session works, 401 after it ends. */
+export async function meStatus(app: Express, cookie: string) {
+  return (await request(app).get("/auth/me").set("Cookie", cookie)).status;
+}
+
 // The cookie is Secure and the tests use plain HTTP, so a supertest agent
 // would not send it back: the tests pass it explicitly.
 export function sessionCookie(response: request.Response) {
