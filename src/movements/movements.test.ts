@@ -21,6 +21,18 @@ function postReceipt(
     .send(body);
 }
 
+function postWithdrawal(
+  app: Express,
+  cookie: string,
+  productId: number | string,
+  body?: object,
+) {
+  return request(app)
+    .post(`/products/${productId}/withdrawals`)
+    .set("Cookie", cookie)
+    .send(body);
+}
+
 /** `query` is the part of the URL after the question mark. */
 function getMovements(
   app: Express,
@@ -386,4 +398,221 @@ test("a movement keeps its author after that employee is deactivated", async () 
     id: author.id,
     username: STOREKEEPER.username,
   });
+});
+
+test("both roles record withdrawals, which reduce the stock", async () => {
+  const { app, admin, storekeeper } = await createAppWithBothRoles();
+  const productId = await createProduct(app, admin, {
+    name: "Apples",
+    unit: "kg",
+  });
+  await postReceipt(app, admin, productId, { quantity: 10 });
+
+  const first = await postWithdrawal(app, admin, productId, {
+    quantity: 2.5,
+    reason: "sale",
+  });
+  const second = await postWithdrawal(app, storekeeper, productId, {
+    quantity: 1,
+    reason: "damage",
+    comment: " Fell off the shelf ",
+  });
+
+  expect(first.status).toBe(201);
+  expect(first.body).toEqual({
+    movement: {
+      id: expect.any(Number),
+      type: "withdrawal",
+      quantity: 2.5,
+      reason: "sale",
+      comment: null,
+      employee: { id: expect.any(Number), username: ADMIN.username },
+      createdAt: expect.any(String),
+    },
+    stock: 7.5,
+  });
+  expect(second.status).toBe(201);
+  expect(second.body).toEqual({
+    movement: {
+      id: expect.any(Number),
+      type: "withdrawal",
+      quantity: 1,
+      reason: "damage",
+      comment: "Fell off the shelf",
+      employee: { id: expect.any(Number), username: STOREKEEPER.username },
+      createdAt: expect.any(String),
+    },
+    stock: 6.5,
+  });
+  expect(await getStocks(app, admin)).toEqual({ Apples: 6.5 });
+  const history = await getMovements(app, admin, productId);
+  expect(history.body.movements.slice(0, 2)).toEqual([
+    second.body.movement,
+    first.body.movement,
+  ]);
+});
+
+test.each(["sale", "damage", "loss", "other"])(
+  "a withdrawal accepts the reason %s",
+  async (reason) => {
+    const { app, admin, productId } = await createAppWithProduct("kg");
+    await postReceipt(app, admin, productId, { quantity: 1 });
+
+    const response = await postWithdrawal(app, admin, productId, {
+      quantity: 1,
+      reason,
+    });
+
+    expect(response.status).toBe(201);
+    expect(response.body.movement.reason).toBe(reason);
+  },
+);
+
+test.each([
+  ["no body", "kg", undefined],
+  ["a missing reason", "kg", { quantity: 1 }],
+  ["a reason that is null", "kg", { quantity: 1, reason: null }],
+  ["an empty reason", "kg", { quantity: 1, reason: "" }],
+  ["an unknown reason", "kg", { quantity: 1, reason: "gift" }],
+  ["a reason in upper case", "kg", { quantity: 1, reason: "SALE" }],
+  ["a reason in a list", "kg", { quantity: 1, reason: ["sale"] }],
+  ["a missing quantity", "kg", { reason: "sale" }],
+  ["a quantity of 0", "kg", { quantity: 0, reason: "sale" }],
+  ["a negative quantity", "kg", { quantity: -1, reason: "sale" }],
+  [
+    "a quantity over 1,000,000",
+    "kg",
+    { quantity: 1_000_000.001, reason: "sale" },
+  ],
+  ["4 decimal places", "kg", { quantity: 1.0005, reason: "sale" }],
+  ["a fraction of a piece", "pcs", { quantity: 1.5, reason: "sale" }],
+  [
+    "a comment of 501 characters",
+    "kg",
+    { quantity: 1, reason: "sale", comment: "x".repeat(501) },
+  ],
+])(
+  "a withdrawal with %s responds 400 and records nothing",
+  async (_case, unit, body) => {
+    const { app, admin, productId } = await createAppWithProduct(unit);
+    const receipt = await postReceipt(app, admin, productId, { quantity: 7 });
+
+    const response = await postWithdrawal(app, admin, productId, body);
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe("VALIDATION_ERROR");
+    expect(await getStocks(app, admin)).toEqual({ Apples: 7 });
+    const history = await getMovements(app, admin, productId);
+    expect(history.body.movements).toEqual([receipt.body.movement]);
+  },
+);
+
+test("withdrawing the whole stock leaves exactly 0", async () => {
+  const { app, admin, productId } = await createAppWithProduct("kg");
+  await postReceipt(app, admin, productId, { quantity: 0.1 });
+  await postReceipt(app, admin, productId, { quantity: 0.2 });
+
+  const response = await postWithdrawal(app, admin, productId, {
+    quantity: 0.3,
+    reason: "sale",
+  });
+
+  expect(response.status).toBe(201);
+  expect(response.body.stock).toBe(0);
+  expect(await getStocks(app, admin)).toEqual({ Apples: 0 });
+});
+
+test("a withdrawal larger than the stock responds 409 and records nothing", async () => {
+  const { app, admin, productId } = await createAppWithProduct("kg");
+  const nailsId = await createProduct(app, admin, {
+    name: "Nails",
+    unit: "pcs",
+  });
+  const receipt = await postReceipt(app, admin, productId, { quantity: 5 });
+  // The stock of another product does not count.
+  await postReceipt(app, admin, nailsId, { quantity: 300 });
+
+  const response = await postWithdrawal(app, admin, productId, {
+    quantity: 5.001,
+    reason: "sale",
+  });
+
+  expect(response.status).toBe(409);
+  expect(response.body.error.code).toBe("INSUFFICIENT_STOCK");
+  expect(await getStocks(app, admin)).toEqual({ Apples: 5, Nails: 300 });
+  const history = await getMovements(app, admin, productId);
+  expect(history.body.movements).toEqual([receipt.body.movement]);
+});
+
+test("of two withdrawals sent together for the last goods, one succeeds", async () => {
+  const { app, admin, storekeeper } = await createAppWithBothRoles();
+  const productId = await createProduct(app, admin, {
+    name: "Apples",
+    unit: "kg",
+  });
+  await postReceipt(app, admin, productId, { quantity: 1 });
+
+  const responses = await Promise.all(
+    [admin, storekeeper].map((cookie) =>
+      postWithdrawal(app, cookie, productId, { quantity: 1, reason: "sale" }),
+    ),
+  );
+
+  expect(responses.map(({ status }) => status).sort()).toEqual([201, 409]);
+  expect(await getStocks(app, admin)).toEqual({ Apples: 0 });
+  const history = await getMovements(app, admin, productId);
+  expect(history.body.movements).toHaveLength(2);
+});
+
+test("a fraction of a piece is reported before insufficient stock", async () => {
+  const { app, admin, productId } = await createAppWithProduct("pcs");
+
+  const response = await postWithdrawal(app, admin, productId, {
+    quantity: 1.5,
+    reason: "sale",
+  });
+
+  expect(response.status).toBe(400);
+  expect(response.body.error.code).toBe("VALIDATION_ERROR");
+});
+
+test.each(["999", "0", "abc", "1.5"])(
+  "a withdrawal for the unknown product %s responds 404",
+  async (id) => {
+    const { app, admin } = await createAppWithProduct("kg");
+
+    const response = await postWithdrawal(app, admin, id, {
+      quantity: 1,
+      reason: "sale",
+    });
+
+    expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe("PRODUCT_NOT_FOUND");
+  },
+);
+
+test("an invalid reason is reported before an unknown product", async () => {
+  const { app, admin } = await createAppWithProduct("kg");
+
+  const response = await postWithdrawal(app, admin, "abc", {
+    quantity: 1,
+    reason: "gift",
+  });
+
+  expect(response.status).toBe(400);
+  expect(response.body.error.code).toBe("VALIDATION_ERROR");
+});
+
+test("a withdrawal without a session responds 401", async () => {
+  const { app, admin, productId } = await createAppWithProduct("kg");
+  await postReceipt(app, admin, productId, { quantity: 1 });
+
+  const response = await postWithdrawal(app, "", productId, {
+    quantity: 1,
+    reason: "sale",
+  });
+
+  expect(response.status).toBe(401);
+  expect(response.body.error.code).toBe("UNAUTHENTICATED");
+  expect(await getStocks(app, admin)).toEqual({ Apples: 1 });
 });

@@ -7,7 +7,9 @@ import {
   listMovements,
   parseBefore,
   parseComment,
+  parseReason,
   recordReceipt,
+  recordWithdrawal,
   toMovementBody,
 } from "./movements.ts";
 
@@ -28,6 +30,24 @@ export function movementRoutes(db: Db) {
     const comment = parseComment(readBodyField(req.body, "comment"));
     const { movement, stock } = recordReceipt(db, {
       quantity,
+      comment,
+      productId: parseProductId(req.params.id),
+      employee: res.locals.employee,
+    });
+    res.status(201).json({
+      movement: toMovementBody(movement),
+      stock: fromThousandths(stock),
+    });
+  });
+
+  router.post("/products/:id/withdrawals", express.json(), (req, res) => {
+    // Before the id, so that bad input gets 400 whatever the id is.
+    const quantity = parseQuantity(readBodyField(req.body, "quantity"));
+    const reason = parseReason(readBodyField(req.body, "reason"));
+    const comment = parseComment(readBodyField(req.body, "comment"));
+    const { movement, stock } = recordWithdrawal(db, {
+      quantity,
+      reason,
       comment,
       productId: parseProductId(req.params.id),
       employee: res.locals.employee,

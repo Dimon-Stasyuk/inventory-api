@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory tracking API for a small shop. Employees can sign in and out, create and list products, record receipts of goods, and see the movement history of a product. An admin can also create and list employees, set their passwords, and deactivate and activate them.
+Inventory tracking API for a small shop. Employees can sign in and out, create and list products, record receipts and withdrawals of goods, and see the movement history of a product. An admin can also create and list employees, set their passwords, and deactivate and activate them.
 
 Stack: TypeScript, Express, Drizzle ORM, SQLite.
 
@@ -101,17 +101,20 @@ A `product` has `id`, `sku`, `name`, `unit` and `stock`, the quantity that the s
 
 ## Stock movements
 
-| Endpoint                                  | Access       | Request                        | Success                     |
-| ----------------------------------------- | ------------ | ------------------------------ | --------------------------- |
-| `GET /products/:id/movements?before=<id>` | any employee | none                           | 200, `movements`            |
-| `POST /products/:id/receipts`             | any employee | `quantity`, optional `comment` | 201, `movement` and `stock` |
+| Endpoint                                  | Access       | Request                                  | Success                     |
+| ----------------------------------------- | ------------ | ---------------------------------------- | --------------------------- |
+| `GET /products/:id/movements?before=<id>` | any employee | none                                     | 200, `movements`            |
+| `POST /products/:id/receipts`             | any employee | `quantity`, optional `comment`           | 201, `movement` and `stock` |
+| `POST /products/:id/withdrawals`          | any employee | `quantity`, `reason`, optional `comment` | 201, `movement` and `stock` |
 
-Stock changes only through movements. A receipt brings a quantity of one product into stock. The `stock` in the response is the new stock of that product.
+Stock changes only through movements. A receipt brings a quantity of one product into stock, and a withdrawal takes it out. The `stock` in the response is the new stock of that product.
 
-A `movement` has `id`, `type` (`receipt`), `quantity`, `reason` (`null` for a receipt), `comment`, `employee` (`id` and `username` of who recorded it) and `createdAt` (ISO 8601, UTC). The server sets the employee and the time.
+A `movement` has `id`, `type` (`receipt` or `withdrawal`), `quantity` (positive for both types), `reason` (`null` for a receipt), `comment`, `employee` (`id` and `username` of who recorded it) and `createdAt` (ISO 8601, UTC). The server sets the employee and the time.
 
 - A quantity is a JSON number greater than 0 and at most 1,000,000.
 - For `pcs` it must be a whole number. For other units it can have up to 3 decimal places. A more precise quantity is refused, not rounded.
+- A withdrawal needs a reason: `sale`, `damage`, `loss` or `other`.
+- A withdrawal can take the whole stock, but not more: a larger one gets 409 `INSUFFICIENT_STOCK` and records nothing.
 - A comment has at most 500 characters. Outer spaces are removed, and an empty comment is returned as `null`. Sending `null` is the same as sending no comment.
 - A request sent twice is recorded twice.
 
@@ -156,6 +159,7 @@ Error responses have this format, except for `/health`:
 | 409    | `USERNAME_TAKEN`         | The username already exists, also on a deactivated employee      |
 | 409    | `CANNOT_DEACTIVATE_SELF` | An admin tries to deactivate themselves                          |
 | 409    | `PRODUCT_NAME_TAKEN`     | Another product has this name                                    |
+| 409    | `INSUFFICIENT_STOCK`     | A withdrawal is larger than the stock                            |
 | 429    | `TOO_MANY_ATTEMPTS`      | Login for this username is temporarily refused                   |
 | 500    | `INTERNAL_ERROR`         | Unexpected failure                                               |
 
