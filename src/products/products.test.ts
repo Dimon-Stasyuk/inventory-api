@@ -36,7 +36,7 @@ function postMovement(
     .send(body);
 }
 
-function setStatus(
+function setProductStatus(
   app: Express,
   cookie: string,
   id: number | string,
@@ -446,7 +446,7 @@ test("an admin deactivates a product, which stays in the list", async () => {
   const nails = await postProduct(app, admin, { name: "Nails", unit: "pcs" });
   const { product } = apples.body;
 
-  const response = await setStatus(app, admin, product.id, "deactivate");
+  const response = await setProductStatus(app, admin, product.id, "deactivate");
 
   expect(response.status).toBe(200);
   expect(response.body).toEqual({ product: { ...product, active: false } });
@@ -463,7 +463,7 @@ test("deactivating a product with stock responds 409 and changes nothing", async
   const { product } = (await postProduct(app, admin, APPLES)).body;
   await postMovement(app, admin, product.id, "receipts", { quantity: 0.001 });
 
-  const response = await setStatus(app, admin, product.id, "deactivate");
+  const response = await setProductStatus(app, admin, product.id, "deactivate");
 
   expect(response.status).toBe(409);
   expect(response.body.error.code).toBe("PRODUCT_HAS_STOCK");
@@ -475,9 +475,9 @@ test("an admin activates a deactivated product", async () => {
   const { app } = await createTestApp();
   const admin = await logIn(app, ADMIN);
   const { product } = (await postProduct(app, admin, APPLES)).body;
-  await setStatus(app, admin, product.id, "deactivate");
+  await setProductStatus(app, admin, product.id, "deactivate");
 
-  const response = await setStatus(app, admin, product.id, "activate");
+  const response = await setProductStatus(app, admin, product.id, "activate");
 
   expect(response.status).toBe(200);
   expect(response.body).toEqual({ product });
@@ -491,13 +491,18 @@ test("deactivating a deactivated product or activating an active one changes not
   const { product } = (await postProduct(app, admin, APPLES)).body;
   await postMovement(app, admin, product.id, "receipts", { quantity: 5 });
 
-  const activated = await setStatus(app, admin, product.id, "activate");
+  const activated = await setProductStatus(app, admin, product.id, "activate");
   await postMovement(app, admin, product.id, "withdrawals", {
     quantity: 5,
     reason: "sale",
   });
-  await setStatus(app, admin, product.id, "deactivate");
-  const deactivated = await setStatus(app, admin, product.id, "deactivate");
+  await setProductStatus(app, admin, product.id, "deactivate");
+  const deactivated = await setProductStatus(
+    app,
+    admin,
+    product.id,
+    "deactivate",
+  );
 
   expect(activated.status).toBe(200);
   expect(activated.body.product).toEqual({ ...product, stock: 5 });
@@ -509,7 +514,7 @@ test("a deactivated product can be renamed and stays deactivated", async () => {
   const { app } = await createTestApp();
   const admin = await logIn(app, ADMIN);
   const { product } = (await postProduct(app, admin, APPLES)).body;
-  await setStatus(app, admin, product.id, "deactivate");
+  await setProductStatus(app, admin, product.id, "deactivate");
 
   const response = await patchProduct(app, admin, product.id, {
     name: "Pears",
@@ -528,7 +533,7 @@ test("the name of a deactivated product stays taken", async () => {
   const admin = await logIn(app, ADMIN);
   const { product } = (await postProduct(app, admin, APPLES)).body;
   const nails = await postProduct(app, admin, { name: "Nails", unit: "pcs" });
-  await setStatus(app, admin, product.id, "deactivate");
+  await setProductStatus(app, admin, product.id, "deactivate");
 
   const created = await postProduct(app, admin, APPLES);
   const renamed = await patchProduct(app, admin, nails.body.product.id, {
@@ -547,12 +552,12 @@ test.each(["deactivate", "activate"] as const)(
     const { app, admin, storekeeper } = await createAppWithBothRoles();
     const { product } = (await postProduct(app, admin, APPLES)).body;
     if (action === "activate") {
-      await setStatus(app, admin, product.id, "deactivate");
+      await setProductStatus(app, admin, product.id, "deactivate");
     }
     const before = await getProducts(app, admin);
 
-    const known = await setStatus(app, storekeeper, product.id, action);
-    const unknown = await setStatus(app, storekeeper, 999, action);
+    const known = await setProductStatus(app, storekeeper, product.id, action);
+    const unknown = await setProductStatus(app, storekeeper, 999, action);
 
     for (const response of [known, unknown]) {
       expect(response.status).toBe(403);
@@ -570,7 +575,7 @@ test.each(["999", "abc", "0"])(
     const admin = await logIn(app, ADMIN);
 
     for (const action of ["deactivate", "activate"] as const) {
-      const response = await setStatus(app, admin, id, action);
+      const response = await setProductStatus(app, admin, id, action);
 
       expect(response.status).toBe(404);
       expect(response.body.error.code).toBe("PRODUCT_NOT_FOUND");

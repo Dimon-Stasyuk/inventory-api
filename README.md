@@ -95,7 +95,7 @@ Deactivating an employee ends all their sessions immediately, and a login then r
 | `POST /products/:id/deactivate` | admin        | none                   | 200, `product`  |
 | `POST /products/:id/activate`   | admin        | none                   | 200, `product`  |
 
-A `product` has `id`, `sku`, `name`, `unit`, `stock`, the quantity that the shop has now, and the boolean `active`. `stock` is 0 until the first [movement](#stock-movements). `products` is an array of all products, including deactivated ones, in the order they were created.
+A `product` has `id`, `sku`, `name`, `unit`, `stock` (the quantity that the shop has now) and the boolean `active`. `stock` is 0 until the first [movement](#stock-movements). `products` is an array of all products, including deactivated ones, in the order they were created.
 
 - The system assigns the SKU: `P-` and the product id padded to six digits, for example `P-000001`. It never changes and is never reused.
 - A name has 1-200 characters in any script. Outer spaces are removed, and repeated spaces are reduced to one.
@@ -155,6 +155,7 @@ An admin can correct the quantity of a receipt or withdrawal while it is the lat
 - A corrected withdrawal can take at most the stock there was before it: a larger one gets 409 `INSUFFICIENT_STOCK` and changes nothing.
 - A movement that is no longer the latest gets 409 `MOVEMENT_NOT_LATEST`. Record an [adjustment](#adjustments) instead.
 - An adjustment cannot be corrected and gets 409 `ADJUSTMENT_NOT_EDITABLE`, also when it is not the latest movement. Record another adjustment instead.
+- Any correction for a [deactivated product](#products) gets 409 `PRODUCT_DEACTIVATED`, whichever movement it is for.
 
 ### Movement history
 

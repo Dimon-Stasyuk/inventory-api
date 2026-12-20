@@ -125,18 +125,26 @@ export function updateProduct(
           "The unit of a product with movements cannot change",
         );
       }
-      const updated = tx
-        .update(products)
-        // Drizzle leaves out the columns that are undefined.
-        .set({ name, normalizedName, unit })
-        .where(eq(products.id, id))
-        .returning()
-        .get();
-      return { ...updated, stock: product.stock };
+      return saveProduct(tx, product, { name, normalizedName, unit });
     },
     // Takes the write lock before the product is read.
     { behavior: "immediate" },
   );
+}
+
+/** Writes the columns in `values`, except those that are undefined. */
+function saveProduct(
+  db: Pick<Db, "update">,
+  product: Product,
+  values: Partial<typeof products.$inferInsert>,
+): Product {
+  const updated = db
+    .update(products)
+    .set(values)
+    .where(eq(products.id, product.id))
+    .returning()
+    .get();
+  return { ...updated, stock: product.stock };
 }
 
 /** Only a product with no stock. Its name stays taken. */
@@ -155,13 +163,7 @@ export function deactivateProduct(db: Db, id: number): Product {
           "A product with stock cannot be deactivated",
         );
       }
-      const updated = tx
-        .update(products)
-        .set({ deactivatedAt: new Date() })
-        .where(eq(products.id, id))
-        .returning()
-        .get();
-      return { ...updated, stock: product.stock };
+      return saveProduct(tx, product, { deactivatedAt: new Date() });
     },
     // Takes the write lock before the product is read.
     { behavior: "immediate" },
@@ -173,13 +175,7 @@ export function activateProduct(db: Db, id: number): Product {
   return db.transaction(
     (tx) => {
       const product = getProduct(tx, id);
-      const updated = tx
-        .update(products)
-        .set({ deactivatedAt: null })
-        .where(eq(products.id, id))
-        .returning()
-        .get();
-      return { ...updated, stock: product.stock };
+      return saveProduct(tx, product, { deactivatedAt: null });
     },
     // Takes the write lock before the product is read.
     { behavior: "immediate" },
