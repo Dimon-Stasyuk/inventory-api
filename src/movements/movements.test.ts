@@ -477,7 +477,13 @@ test.each([
   ["a reason in upper case", "kg", { quantity: 1, reason: "SALE" }],
   ["a reason in a list", "kg", { quantity: 1, reason: ["sale"] }],
   ["a missing quantity", "kg", { reason: "sale" }],
+  ["a quantity that is a string", "kg", { quantity: "5", reason: "sale" }],
   ["a quantity of 0", "kg", { quantity: 0, reason: "sale" }],
+  [
+    "a comment that is not a string",
+    "kg",
+    { quantity: 1, reason: "sale", comment: 5 },
+  ],
   ["a negative quantity", "kg", { quantity: -1, reason: "sale" }],
   [
     "a quantity over 1,000,000",
@@ -506,6 +512,24 @@ test.each([
     expect(history.body.movements).toEqual([receipt.body.movement]);
   },
 );
+
+test.each([
+  ["an empty", ""],
+  ["a blank", " \n "],
+  ["a null", null],
+])("%s comment on a withdrawal counts as absent", async (_case, comment) => {
+  const { app, admin, productId } = await createAppWithProduct("kg");
+  await postReceipt(app, admin, productId, { quantity: 1 });
+
+  const response = await postWithdrawal(app, admin, productId, {
+    quantity: 1,
+    reason: "sale",
+    comment,
+  });
+
+  expect(response.status).toBe(201);
+  expect(response.body.movement.comment).toBeNull();
+});
 
 test("withdrawing the whole stock leaves exactly 0", async () => {
   const { app, admin, productId } = await createAppWithProduct("kg");
