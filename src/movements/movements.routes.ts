@@ -9,9 +9,11 @@ import {
 } from "../quantity.ts";
 import { readBodyField } from "../request-body.ts";
 import {
+  correctQuantity,
   listMovements,
   parseBefore,
   parseComment,
+  parseMovementId,
   parseReason,
   parseRequiredComment,
   recordAdjustment,
@@ -82,6 +84,26 @@ export function movementRoutes(db: Db) {
         employee: res.locals.employee,
       });
       res.status(201).json({
+        movement: toMovementBody(movement),
+        stock: fromThousandths(stock),
+      });
+    },
+  );
+
+  router.put(
+    "/products/:id/movements/:movementId/quantity",
+    requireAdmin,
+    express.json(),
+    (req, res) => {
+      // Before the ids, so that bad input gets 400 whatever the ids are.
+      const quantity = parseQuantity(readBodyField(req.body, "quantity"));
+      const { movement, stock } = correctQuantity(db, {
+        quantity,
+        productId: parseProductId(req.params.id),
+        movementId: parseMovementId(req.params.movementId),
+        employee: res.locals.employee,
+      });
+      res.json({
         movement: toMovementBody(movement),
         stock: fromThousandths(stock),
       });

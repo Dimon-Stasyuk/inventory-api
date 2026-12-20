@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory tracking API for a small shop. Employees can sign in and out, create and list products, record receipts and withdrawals of goods, and see the movement history of a product. An admin can also edit products, adjust the stock to a counted quantity, create and list employees, set their passwords, and deactivate and activate them.
+Inventory tracking API for a small shop. Employees can sign in and out, create and list products, record receipts and withdrawals of goods, and see the movement history of a product. An admin can also edit products, adjust the stock to a counted quantity, correct the latest movement of a product, create and list employees, set their passwords, and deactivate and activate them.
 
 Stack: TypeScript, Express, Drizzle ORM, SQLite.
 
@@ -62,8 +62,8 @@ Only `GET /health` and `POST /auth/login` work without a session. Everything els
 
 Every employee has one role:
 
-- **Admin** (`admin`): manages the other employees, edits products, records adjustments, and can do everything a storekeeper can.
-- **Storekeeper** (`storekeeper`): works with the stock, and does not manage employees, edit products or record adjustments.
+- **Admin** (`admin`): manages the other employees, edits products, records adjustments, corrects movements, and can do everything a storekeeper can.
+- **Storekeeper** (`storekeeper`): works with the stock, and does not manage employees, edit products, record adjustments or correct movements.
 
 Endpoints are available to both roles by default. To make one admin-only, put `requireAdmin` in its route definition, before the body parser. A storekeeper then gets 403, whatever the input is.
 
@@ -108,16 +108,17 @@ A `product` has `id`, `sku`, `name`, `unit` and `stock`, the quantity that the s
 
 ## Stock movements
 
-| Endpoint                                  | Access       | Request                                  | Success                     |
-| ----------------------------------------- | ------------ | ---------------------------------------- | --------------------------- |
-| `GET /products/:id/movements?before=<id>` | any employee | none                                     | 200, `movements`            |
-| `POST /products/:id/receipts`             | any employee | `quantity`, optional `comment`           | 201, `movement` and `stock` |
-| `POST /products/:id/withdrawals`          | any employee | `quantity`, `reason`, optional `comment` | 201, `movement` and `stock` |
-| `POST /products/:id/adjustments`          | admin        | `actualStock`, `comment`                 | 201, `movement` and `stock` |
+| Endpoint                                           | Access       | Request                                  | Success                     |
+| -------------------------------------------------- | ------------ | ---------------------------------------- | --------------------------- |
+| `GET /products/:id/movements?before=<id>`          | any employee | none                                     | 200, `movements`            |
+| `POST /products/:id/receipts`                      | any employee | `quantity`, optional `comment`           | 201, `movement` and `stock` |
+| `POST /products/:id/withdrawals`                   | any employee | `quantity`, `reason`, optional `comment` | 201, `movement` and `stock` |
+| `POST /products/:id/adjustments`                   | admin        | `actualStock`, `comment`                 | 201, `movement` and `stock` |
+| `PUT /products/:id/movements/:movementId/quantity` | admin        | `quantity`                               | 200, `movement` and `stock` |
 
 Stock changes only through movements. A receipt brings a quantity of one product into stock, and a withdrawal takes it out. An [adjustment](#adjustments) brings the stock in line with what an admin has counted. The `stock` in the response is the new stock of that product.
 
-A `movement` has `id`, `type` (`receipt`, `withdrawal` or `adjustment`), `quantity` (positive for receipts and withdrawals, signed for adjustments), `reason` (`null` except for a withdrawal), `comment`, `employee` (`id` and `username` of who recorded it) and `createdAt` (ISO 8601, UTC). The server sets the employee and the time.
+A `movement` has `id`, `type` (`receipt`, `withdrawal` or `adjustment`), `quantity` (positive for receipts and withdrawals, signed for adjustments), `reason` (`null` except for a withdrawal), `comment`, `employee` (`id` and `username` of who recorded it), `createdAt` (ISO 8601, UTC) and `changes` (its [corrections](#corrections), empty when there are none). The server sets the employee and the time.
 
 - The quantity of a receipt or withdrawal is a JSON number greater than 0 and at most 1,000,000.
 - For `pcs` a quantity must be a whole number. For other units it can have up to 3 decimal places. A more precise quantity is refused, not rounded.
@@ -133,6 +134,18 @@ An admin sends the counted quantity as `actualStock`, and the stock becomes that
 - `actualStock` is a JSON number from 0 to 1,000,000, with the same precision rules as other quantities.
 - `comment` is required and cannot be empty, so that the history explains the change.
 - An `actualStock` equal to the current stock gets 409 `STOCK_UNCHANGED` and records nothing.
+
+### Corrections
+
+An admin can correct the quantity of a receipt or withdrawal while it is the latest movement of its product. Later movements of other products do not matter. Only the quantity changes: the type, reason, comment, employee and time stay as they were.
+
+`changes` lists the corrections of a movement, oldest first. Each has `oldQuantity`, `newQuantity`, `employee` (`id` and `username` of who made the correction) and `changedAt` (ISO 8601, UTC).
+
+- The new quantity follows the same rules as when a movement is recorded.
+- A movement can be corrected several times. Sending its current quantity succeeds and adds no change.
+- A corrected withdrawal can take at most the stock there was before it: a larger one gets 409 `INSUFFICIENT_STOCK` and changes nothing.
+- A movement that is no longer the latest gets 409 `MOVEMENT_NOT_LATEST`. Record an [adjustment](#adjustments) instead.
+- An adjustment cannot be corrected and gets 409 `ADJUSTMENT_NOT_EDITABLE`, also when it is not the latest movement. Record another adjustment instead.
 
 ### Movement history
 
@@ -163,23 +176,26 @@ Error responses have this format, except for `/health`:
 { "error": { "code": "NOT_FOUND", "message": "Route not found" } }
 ```
 
-| Status | Code                     | When                                                             |
-| ------ | ------------------------ | ---------------------------------------------------------------- |
-| 400    | `VALIDATION_ERROR`       | The request is malformed, or a field is missing or breaks a rule |
-| 401    | `UNAUTHENTICATED`        | The session is missing, unknown or expired                       |
-| 401    | `INVALID_CREDENTIALS`    | Wrong username or password, or a deactivated employee            |
-| 403    | `FORBIDDEN`              | A storekeeper calls an admin-only endpoint                       |
-| 404    | `NOT_FOUND`              | The route does not exist                                         |
-| 404    | `EMPLOYEE_NOT_FOUND`     | No employee has this id                                          |
-| 404    | `PRODUCT_NOT_FOUND`      | No product has this id                                           |
-| 409    | `USERNAME_TAKEN`         | The username already exists, also on a deactivated employee      |
-| 409    | `CANNOT_DEACTIVATE_SELF` | An admin tries to deactivate themselves                          |
-| 409    | `PRODUCT_NAME_TAKEN`     | Another product has this name                                    |
-| 409    | `UNIT_LOCKED`            | The unit of a product with movements would change                |
-| 409    | `INSUFFICIENT_STOCK`     | A withdrawal is larger than the stock                            |
-| 409    | `STOCK_UNCHANGED`        | The counted stock equals the current stock                       |
-| 429    | `TOO_MANY_ATTEMPTS`      | Login for this username is temporarily refused                   |
-| 500    | `INTERNAL_ERROR`         | Unexpected failure                                               |
+| Status | Code                      | When                                                             |
+| ------ | ------------------------- | ---------------------------------------------------------------- |
+| 400    | `VALIDATION_ERROR`        | The request is malformed, or a field is missing or breaks a rule |
+| 401    | `UNAUTHENTICATED`         | The session is missing, unknown or expired                       |
+| 401    | `INVALID_CREDENTIALS`     | Wrong username or password, or a deactivated employee            |
+| 403    | `FORBIDDEN`               | A storekeeper calls an admin-only endpoint                       |
+| 404    | `NOT_FOUND`               | The route does not exist                                         |
+| 404    | `EMPLOYEE_NOT_FOUND`      | No employee has this id                                          |
+| 404    | `PRODUCT_NOT_FOUND`       | No product has this id                                           |
+| 404    | `MOVEMENT_NOT_FOUND`      | This product has no movement with this id                        |
+| 409    | `USERNAME_TAKEN`          | The username already exists, also on a deactivated employee      |
+| 409    | `CANNOT_DEACTIVATE_SELF`  | An admin tries to deactivate themselves                          |
+| 409    | `PRODUCT_NAME_TAKEN`      | Another product has this name                                    |
+| 409    | `UNIT_LOCKED`             | The unit of a product with movements would change                |
+| 409    | `INSUFFICIENT_STOCK`      | A new or corrected withdrawal is larger than the stock before it |
+| 409    | `MOVEMENT_NOT_LATEST`     | The corrected movement is not the latest of its product          |
+| 409    | `ADJUSTMENT_NOT_EDITABLE` | An adjustment would be corrected                                 |
+| 409    | `STOCK_UNCHANGED`         | The counted stock equals the current stock                       |
+| 429    | `TOO_MANY_ATTEMPTS`       | Login for this username is temporarily refused                   |
+| 500    | `INTERNAL_ERROR`          | Unexpected failure                                               |
 
 ## Decisions
 

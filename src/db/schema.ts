@@ -58,3 +58,22 @@ export const movements = sqliteTable(
     index("movements_product_id_id_index").on(table.productId, table.id),
   ],
 );
+
+/** Corrections of the quantity of a movement. */
+export const movementChanges = sqliteTable(
+  "movement_changes",
+  {
+    id: integer("id").primaryKey(),
+    movementId: integer("movement_id")
+      .notNull()
+      .references(() => movements.id),
+    /** Both quantities are signed thousandths, like the movement's own. */
+    oldQuantity: integer("old_quantity").notNull(),
+    newQuantity: integer("new_quantity").notNull(),
+    employeeId: integer("employee_id")
+      .notNull()
+      .references(() => employees.id),
+    changedAt: integer("changed_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [index("movement_changes_movement_id_index").on(table.movementId)],
+);

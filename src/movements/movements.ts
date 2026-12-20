@@ -1,6 +1,6 @@
-import { and, desc, eq, getTableColumns, lt } from "drizzle-orm";
-import type { Db } from "../db/client.ts";
-import { employees, movements } from "../db/schema.ts";
+import { and, desc, eq, getTableColumns, gt, inArray, lt } from "drizzle-orm";
+import type { Db, Queryable } from "../db/client.ts";
+import { employees, movementChanges, movements } from "../db/schema.ts";
 import type { Employee } from "../employees/employees.ts";
 import { ApiError, validationError } from "../errors.ts";
 import { getProduct } from "../products/products.ts";
@@ -8,9 +8,17 @@ import { checkQuantitySuitsUnit, fromThousandths } from "../quantity.ts";
 
 const MOVEMENTS_PER_PAGE = 50;
 
-/** A movement with its author. */
+type Author = Pick<Employee, "id" | "username">;
+
+/** A correction of a movement with the employee who made it. */
+type MovementChange = typeof movementChanges.$inferSelect & {
+  employee: Author;
+};
+
+/** A movement with its author and its corrections, oldest first. */
 export type Movement = typeof movements.$inferSelect & {
-  employee: Pick<Employee, "id" | "username">;
+  employee: Author;
+  changes: MovementChange[];
 };
 
 /** Returns the comment without outer spaces, or null when it is empty. */
@@ -54,6 +62,16 @@ export function parseBefore(value: unknown) {
     throw validationError("before must be the id of a movement");
   }
   return Number(value);
+}
+
+/**
+ * Parses the id of a movement from a URL. Returns undefined for a value that
+ * cannot be an id, so that an unknown product is still reported first.
+ */
+export function parseMovementId(value: unknown) {
+  return typeof value === "string" && /^[1-9][0-9]*$/.test(value)
+    ? Number(value)
+    : undefined;
 }
 
 /** What recording any movement takes. `quantity` is in thousandths. */
@@ -100,11 +118,7 @@ function recordMovement(
       checkQuantitySuitsUnit(values.quantity, product.unit);
       const stock = product.stock + values.quantity;
       if (stock < 0) {
-        throw new ApiError(
-          409,
-          "INSUFFICIENT_STOCK",
-          "There is not enough of this product in stock",
-        );
+        throw insufficientStock();
       }
       return { movement: insertMovement(tx, values), stock };
     },
@@ -149,6 +163,14 @@ export function recordAdjustment(
   );
 }
 
+function insufficientStock() {
+  return new ApiError(
+    409,
+    "INSUFFICIENT_STOCK",
+    "There is not enough of this product in stock",
+  );
+}
+
 function insertMovement(db: Pick<Db, "insert">, input: NewMovement): Movement {
   const { employee, ...values } = input;
   const movement = db
@@ -156,7 +178,138 @@ function insertMovement(db: Pick<Db, "insert">, input: NewMovement): Movement {
     .values({ ...values, employeeId: employee.id, createdAt: new Date() })
     .returning()
     .get();
-  return { ...movement, employee };
+  return { ...movement, employee, changes: [] };
+}
+
+/**
+ * Changes only the quantity of a movement and keeps a record of the change.
+ * `quantity` is positive, in thousandths, and has already been parsed.
+ * `employee` is who makes the correction. Returns the movement and the new
+ * stock in thousandths.
+ */
+export function correctQuantity(
+  db: Db,
+  input: {
+    productId: number;
+    movementId: number | undefined;
+    quantity: number;
+    employee: Employee;
+  },
+): { movement: Movement; stock: number } {
+  const { productId, movementId, quantity, employee } = input;
+  return db.transaction(
+    (tx) => {
+      const product = getProduct(tx, productId);
+      checkQuantitySuitsUnit(quantity, product.unit);
+      const movement = getMovement(tx, productId, movementId);
+      // Before the latest check: a later movement is not why it is refused.
+      if (movement.type === "adjustment") {
+        throw new ApiError(
+          409,
+          "ADJUSTMENT_NOT_EDITABLE",
+          "An adjustment cannot be corrected",
+        );
+      }
+      if (!isLatestMovement(tx, movement)) {
+        throw new ApiError(
+          409,
+          "MOVEMENT_NOT_LATEST",
+          "Only the latest movement of a product can be corrected",
+        );
+      }
+      const newQuantity = movement.type === "withdrawal" ? -quantity : quantity;
+      if (newQuantity === movement.quantity) {
+        return { movement, stock: product.stock };
+      }
+      const stock = product.stock - movement.quantity + newQuantity;
+      if (stock < 0) {
+        throw insufficientStock();
+      }
+      const change = tx
+        .insert(movementChanges)
+        .values({
+          movementId: movement.id,
+          oldQuantity: movement.quantity,
+          newQuantity,
+          employeeId: employee.id,
+          changedAt: new Date(),
+        })
+        .returning()
+        .get();
+      tx.update(movements)
+        .set({ quantity: newQuantity })
+        .where(eq(movements.id, movement.id))
+        .run();
+      return {
+        movement: {
+          ...movement,
+          quantity: newQuantity,
+          changes: [...movement.changes, { ...change, employee }],
+        },
+        stock,
+      };
+    },
+    // Takes the write lock before the product is read.
+    { behavior: "immediate" },
+  );
+}
+
+/** Movements with their authors, without their corrections. */
+function selectMovements(db: Queryable) {
+  return db
+    .select({
+      ...getTableColumns(movements),
+      employee: { id: employees.id, username: employees.username },
+    })
+    .from(movements)
+    .innerJoin(employees, eq(employees.id, movements.employeeId));
+}
+
+/** Finds a movement of this product. An undefined id is an unknown one. */
+function getMovement(
+  db: Queryable,
+  productId: number,
+  id: number | undefined,
+): Movement {
+  const movement =
+    id === undefined
+      ? undefined
+      : selectMovements(db)
+          .where(and(eq(movements.id, id), eq(movements.productId, productId)))
+          .get();
+  if (!movement) {
+    throw new ApiError(
+      404,
+      "MOVEMENT_NOT_FOUND",
+      "This product has no such movement",
+    );
+  }
+  return { ...movement, changes: listChanges(db, [movement.id]) };
+}
+
+/** Decided by id, not by the clock. */
+function isLatestMovement(db: Queryable, { id, productId }: Movement) {
+  const later = db
+    .select({ id: movements.id })
+    .from(movements)
+    .where(and(eq(movements.productId, productId), gt(movements.id, id)))
+    .limit(1)
+    .get();
+  return later === undefined;
+}
+
+/** The corrections of these movements, oldest first. */
+function listChanges(db: Queryable, movementIds: number[]): MovementChange[] {
+  return db
+    .select({
+      ...getTableColumns(movementChanges),
+      employee: { id: employees.id, username: employees.username },
+    })
+    .from(movementChanges)
+    .innerJoin(employees, eq(employees.id, movementChanges.employeeId))
+    .where(inArray(movementChanges.movementId, movementIds))
+    .orderBy(movementChanges.id)
+    .all();
 }
 
 /**
@@ -170,13 +323,7 @@ export function listMovements(
 ): Movement[] {
   // Throws when there is no such product.
   getProduct(db, productId);
-  return db
-    .select({
-      ...getTableColumns(movements),
-      employee: { id: employees.id, username: employees.username },
-    })
-    .from(movements)
-    .innerJoin(employees, eq(employees.id, movements.employeeId))
+  const page = selectMovements(db)
     .where(
       and(
         eq(movements.productId, productId),
@@ -186,19 +333,39 @@ export function listMovements(
     .orderBy(desc(movements.id))
     .limit(MOVEMENTS_PER_PAGE)
     .all();
+  const changes = listChanges(
+    db,
+    page.map(({ id }) => id),
+  );
+  return page.map((movement) => ({
+    ...movement,
+    changes: changes.filter(({ movementId }) => movementId === movement.id),
+  }));
 }
 
 /** The movement as responses show it. */
 export function toMovementBody(movement: Movement) {
-  const { id, type, quantity, reason, comment, employee, createdAt } = movement;
+  const { id, type, quantity, reason, comment, employee, createdAt, changes } =
+    movement;
+  // Stored as a negative change of the stock, but shown as what was taken.
+  const toShown = (stored: number) =>
+    fromThousandths(type === "withdrawal" ? -stored : stored);
   return {
     id,
     type,
-    // Stored as a negative change of the stock, but shown as what was taken.
-    quantity: fromThousandths(type === "withdrawal" ? -quantity : quantity),
+    quantity: toShown(quantity),
     reason,
     comment,
     employee: { id: employee.id, username: employee.username },
     createdAt,
+    changes: changes.map((change) => ({
+      oldQuantity: toShown(change.oldQuantity),
+      newQuantity: toShown(change.newQuantity),
+      employee: {
+        id: change.employee.id,
+        username: change.employee.username,
+      },
+      changedAt: change.changedAt,
+    })),
   };
 }

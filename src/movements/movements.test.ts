@@ -45,6 +45,19 @@ function postAdjustment(
     .send(body);
 }
 
+function putQuantity(
+  app: Express,
+  cookie: string,
+  productId: number | string,
+  movementId: number | string,
+  body?: object,
+) {
+  return request(app)
+    .put(`/products/${productId}/movements/${movementId}/quantity`)
+    .set("Cookie", cookie)
+    .send(body);
+}
+
 /** `query` is the part of the URL after the question mark. */
 function getMovements(
   app: Express,
@@ -114,6 +127,7 @@ test("both roles record receipts, which add up to the stock", async () => {
       comment: null,
       employee: { id: expect.any(Number), username: ADMIN.username },
       createdAt: expect.any(String),
+      changes: [],
     },
     stock: 10,
   });
@@ -127,6 +141,7 @@ test("both roles record receipts, which add up to the stock", async () => {
       comment: "Delivered on Friday",
       employee: { id: expect.any(Number), username: STOREKEEPER.username },
       createdAt: expect.any(String),
+      changes: [],
     },
     stock: 12.5,
   });
@@ -440,6 +455,7 @@ test("both roles record withdrawals, which reduce the stock", async () => {
       comment: null,
       employee: { id: expect.any(Number), username: ADMIN.username },
       createdAt: expect.any(String),
+      changes: [],
     },
     stock: 7.5,
   });
@@ -453,6 +469,7 @@ test("both roles record withdrawals, which reduce the stock", async () => {
       comment: "Fell off the shelf",
       employee: { id: expect.any(Number), username: STOREKEEPER.username },
       createdAt: expect.any(String),
+      changes: [],
     },
     stock: 6.5,
   });
@@ -681,6 +698,7 @@ test("an adjustment sets the stock and records the signed difference", async () 
       comment: "Counted on Friday",
       employee: { id: expect.any(Number), username: ADMIN.username },
       createdAt: expect.any(String),
+      changes: [],
     },
     stock: 7.5,
   });
@@ -874,4 +892,338 @@ test("an adjustment without a session responds 401", async () => {
   expect(response.status).toBe(401);
   expect(response.body.error.code).toBe("UNAUTHENTICATED");
   expect(await getStocks(app, admin)).toEqual({ Apples: 0 });
+});
+
+test("an admin corrects the latest receipt, and the history shows the change", async () => {
+  const { app, admin, storekeeper } = await createAppWithBothRoles();
+  const productId = await createProduct(app, admin, {
+    name: "Apples",
+    unit: "kg",
+  });
+  const first = await postReceipt(app, admin, productId, { quantity: 5 });
+  const receipt = await postReceipt(app, storekeeper, productId, {
+    quantity: 100,
+    comment: "Two boxes",
+  });
+  const { movement } = receipt.body;
+
+  const before = Date.now();
+  const response = await putQuantity(app, admin, productId, movement.id, {
+    quantity: 10,
+  });
+  const after = Date.now();
+
+  expect(response.status).toBe(200);
+  expect(response.body).toEqual({
+    movement: {
+      ...movement,
+      quantity: 10,
+      changes: [
+        {
+          oldQuantity: 100,
+          newQuantity: 10,
+          employee: { id: expect.any(Number), username: ADMIN.username },
+          changedAt: expect.any(String),
+        },
+      ],
+    },
+    stock: 15,
+  });
+  const { changedAt } = response.body.movement.changes[0];
+  expect(new Date(changedAt).toISOString()).toBe(changedAt);
+  expect(Date.parse(changedAt)).toBeGreaterThanOrEqual(before);
+  expect(Date.parse(changedAt)).toBeLessThanOrEqual(after);
+  expect(await getStocks(app, admin)).toEqual({ Apples: 15 });
+  const history = await getMovements(app, storekeeper, productId);
+  expect(history.body.movements).toEqual([
+    response.body.movement,
+    first.body.movement,
+  ]);
+});
+
+test("an admin corrects the latest withdrawal up to the stock before it", async () => {
+  const { app, admin, productId } = await createAppWithProduct("kg");
+  await postReceipt(app, admin, productId, { quantity: 10 });
+  const withdrawal = await postWithdrawal(app, admin, productId, {
+    quantity: 4,
+    reason: "damage",
+    comment: "Fell off the shelf",
+  });
+  const { movement } = withdrawal.body;
+
+  const response = await putQuantity(app, admin, productId, movement.id, {
+    quantity: 10,
+  });
+
+  expect(response.status).toBe(200);
+  expect(response.body).toEqual({
+    movement: {
+      ...movement,
+      quantity: 10,
+      changes: [
+        {
+          oldQuantity: 4,
+          newQuantity: 10,
+          employee: { id: expect.any(Number), username: ADMIN.username },
+          changedAt: expect.any(String),
+        },
+      ],
+    },
+    stock: 0,
+  });
+  expect(await getStocks(app, admin)).toEqual({ Apples: 0 });
+  const history = await getMovements(app, admin, productId);
+  expect(history.body.movements[0]).toEqual(response.body.movement);
+});
+
+test("a corrected withdrawal larger than the stock before it responds 409 and changes nothing", async () => {
+  const { app, admin, productId } = await createAppWithProduct("kg");
+  await postReceipt(app, admin, productId, { quantity: 10 });
+  const withdrawal = await postWithdrawal(app, admin, productId, {
+    quantity: 4,
+    reason: "sale",
+  });
+  const before = await getMovements(app, admin, productId);
+
+  const response = await putQuantity(
+    app,
+    admin,
+    productId,
+    withdrawal.body.movement.id,
+    { quantity: 10.001 },
+  );
+
+  expect(response.status).toBe(409);
+  expect(response.body.error.code).toBe("INSUFFICIENT_STOCK");
+  expect(await getStocks(app, admin)).toEqual({ Apples: 6 });
+  const after = await getMovements(app, admin, productId);
+  expect(after.body).toEqual(before.body);
+});
+
+test("repeated corrections are all kept, oldest first, but the current quantity adds none", async () => {
+  const { app, admin, productId } = await createAppWithProduct("kg");
+  const receipt = await postReceipt(app, admin, productId, { quantity: 100 });
+  const { id } = receipt.body.movement;
+
+  await putQuantity(app, admin, productId, id, { quantity: 10 });
+  const second = await putQuantity(app, admin, productId, id, {
+    quantity: 12.5,
+  });
+  const same = await putQuantity(app, admin, productId, id, { quantity: 12.5 });
+
+  expect(second.body.movement.changes).toEqual([
+    expect.objectContaining({ oldQuantity: 100, newQuantity: 10 }),
+    expect.objectContaining({ oldQuantity: 10, newQuantity: 12.5 }),
+  ]);
+  expect(same.status).toBe(200);
+  expect(same.body).toEqual(second.body);
+  expect(same.body.stock).toBe(12.5);
+  const history = await getMovements(app, admin, productId);
+  expect(history.body.movements).toEqual([second.body.movement]);
+});
+
+test("a correction of a movement that is not the latest responds 409 and changes nothing", async () => {
+  const { app, admin, productId } = await createAppWithProduct("kg");
+  const receipt = await postReceipt(app, admin, productId, { quantity: 10 });
+  await postReceipt(app, admin, productId, { quantity: 1 });
+  const before = await getMovements(app, admin, productId);
+
+  // The second one sends the current quantity.
+  for (const quantity of [5, 10]) {
+    const response = await putQuantity(
+      app,
+      admin,
+      productId,
+      receipt.body.movement.id,
+      { quantity },
+    );
+
+    expect(response.status).toBe(409);
+    expect(response.body.error.code).toBe("MOVEMENT_NOT_LATEST");
+  }
+  const after = await getMovements(app, admin, productId);
+  expect(after.body).toEqual(before.body);
+});
+
+test("later movements of another product do not prevent a correction", async () => {
+  const { app, admin, productId } = await createAppWithProduct("kg");
+  const nailsId = await createProduct(app, admin, {
+    name: "Nails",
+    unit: "pcs",
+  });
+  const receipt = await postReceipt(app, admin, productId, { quantity: 100 });
+  const nails = await postReceipt(app, admin, nailsId, { quantity: 300 });
+
+  const response = await putQuantity(
+    app,
+    admin,
+    productId,
+    receipt.body.movement.id,
+    { quantity: 10 },
+  );
+
+  expect(response.status).toBe(200);
+  expect(await getStocks(app, admin)).toEqual({ Apples: 10, Nails: 300 });
+  const history = await getMovements(app, admin, nailsId);
+  expect(history.body.movements).toEqual([nails.body.movement]);
+});
+
+test("a correction of an adjustment responds 409, whether or not it is the latest", async () => {
+  const { app, admin, productId } = await createAppWithProduct("kg");
+  const adjustment = await postAdjustment(app, admin, productId, {
+    actualStock: 7,
+    comment: "Counted",
+  });
+  const { id } = adjustment.body.movement;
+
+  const latest = await putQuantity(app, admin, productId, id, { quantity: 5 });
+  await postReceipt(app, admin, productId, { quantity: 1 });
+  const older = await putQuantity(app, admin, productId, id, { quantity: 5 });
+
+  for (const response of [latest, older]) {
+    expect(response.status).toBe(409);
+    expect(response.body.error.code).toBe("ADJUSTMENT_NOT_EDITABLE");
+  }
+  expect(await getStocks(app, admin)).toEqual({ Apples: 8 });
+  const history = await getMovements(app, admin, productId);
+  expect(history.body.movements[1]).toEqual(adjustment.body.movement);
+});
+
+test.each([
+  ["no body", "kg", undefined],
+  ["a quantity that is a string", "kg", { quantity: "5" }],
+  ["a quantity of 0", "kg", { quantity: 0 }],
+  ["a negative quantity", "kg", { quantity: -1 }],
+  ["a quantity over 1,000,000", "kg", { quantity: 1_000_000.001 }],
+  ["4 decimal places", "kg", { quantity: 1.0005 }],
+  ["a fraction of a piece", "pcs", { quantity: 1.5 }],
+])(
+  "a correction with %s responds 400 and changes nothing",
+  async (_case, unit, body) => {
+    const { app, admin, productId } = await createAppWithProduct(unit);
+    const receipt = await postReceipt(app, admin, productId, { quantity: 7 });
+    const { movement } = receipt.body;
+
+    const response = await putQuantity(
+      app,
+      admin,
+      productId,
+      movement.id,
+      body,
+    );
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe("VALIDATION_ERROR");
+    const history = await getMovements(app, admin, productId);
+    expect(history.body.movements).toEqual([movement]);
+  },
+);
+
+test.each(["999", "0", "abc", "1.5"])(
+  "a correction of the unknown movement %s responds 404",
+  async (id) => {
+    const { app, admin, productId } = await createAppWithProduct("kg");
+    await postReceipt(app, admin, productId, { quantity: 1 });
+
+    const response = await putQuantity(app, admin, productId, id, {
+      quantity: 1,
+    });
+
+    expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe("MOVEMENT_NOT_FOUND");
+  },
+);
+
+test("a correction of another product's movement responds 404 and changes nothing", async () => {
+  const { app, admin, productId } = await createAppWithProduct("kg");
+  const nailsId = await createProduct(app, admin, {
+    name: "Nails",
+    unit: "pcs",
+  });
+  const nails = await postReceipt(app, admin, nailsId, { quantity: 300 });
+
+  const response = await putQuantity(
+    app,
+    admin,
+    productId,
+    nails.body.movement.id,
+    { quantity: 1 },
+  );
+
+  expect(response.status).toBe(404);
+  expect(response.body.error.code).toBe("MOVEMENT_NOT_FOUND");
+  expect(await getStocks(app, admin)).toEqual({ Apples: 0, Nails: 300 });
+});
+
+test.each(["999", "0", "abc", "1.5"])(
+  "a correction for the unknown product %s responds 404, also with an invalid movement id",
+  async (id) => {
+    const { app, admin, productId } = await createAppWithProduct("kg");
+    const receipt = await postReceipt(app, admin, productId, { quantity: 1 });
+
+    for (const movementId of [receipt.body.movement.id, "abc"]) {
+      const response = await putQuantity(app, admin, id, movementId, {
+        quantity: 2,
+      });
+
+      expect(response.status).toBe(404);
+      expect(response.body.error.code).toBe("PRODUCT_NOT_FOUND");
+    }
+  },
+);
+
+test("an invalid corrected quantity is reported before an unknown product", async () => {
+  const { app, admin } = await createAppWithProduct("kg");
+
+  const response = await putQuantity(app, admin, "abc", "abc", { quantity: 0 });
+
+  expect(response.status).toBe(400);
+  expect(response.body.error.code).toBe("VALIDATION_ERROR");
+});
+
+test.each([
+  ["valid input", '{"quantity":5}'],
+  ["invalid input", '{"quantity":-1}'],
+  ["malformed JSON", "{"],
+])(
+  "a storekeeper's correction with %s responds 403 and changes nothing",
+  async (_case, body) => {
+    const { app, admin, storekeeper } = await createAppWithBothRoles();
+    const productId = await createProduct(app, admin, {
+      name: "Apples",
+      unit: "kg",
+    });
+    const receipt = await postReceipt(app, storekeeper, productId, {
+      quantity: 7,
+    });
+    const { movement } = receipt.body;
+
+    const response = await request(app)
+      .put(`/products/${productId}/movements/${movement.id}/quantity`)
+      .set("Cookie", storekeeper)
+      .set("Content-Type", "application/json")
+      .send(body);
+
+    expect(response.status).toBe(403);
+    expect(response.body.error.code).toBe("FORBIDDEN");
+    const history = await getMovements(app, admin, productId);
+    expect(history.body.movements).toEqual([movement]);
+  },
+);
+
+test("a correction without a session responds 401", async () => {
+  const { app, admin, productId } = await createAppWithProduct("kg");
+  const receipt = await postReceipt(app, admin, productId, { quantity: 1 });
+
+  const response = await putQuantity(
+    app,
+    "",
+    productId,
+    receipt.body.movement.id,
+    { quantity: 2 },
+  );
+
+  expect(response.status).toBe(401);
+  expect(response.body.error.code).toBe("UNAUTHENTICATED");
+  expect(await getStocks(app, admin)).toEqual({ Apples: 1 });
 });
