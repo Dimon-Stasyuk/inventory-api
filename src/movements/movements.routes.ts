@@ -1,13 +1,20 @@
 import express, { Router } from "express";
+import { requireAdmin } from "../auth/access.ts";
 import type { Db } from "../db/client.ts";
 import { parseProductId } from "../products/products.ts";
-import { fromThousandths, parseQuantity } from "../quantity.ts";
+import {
+  fromThousandths,
+  parseActualStock,
+  parseQuantity,
+} from "../quantity.ts";
 import { readBodyField } from "../request-body.ts";
 import {
   listMovements,
   parseBefore,
   parseComment,
   parseReason,
+  parseRequiredComment,
+  recordAdjustment,
   recordReceipt,
   recordWithdrawal,
   toMovementBody,
@@ -57,6 +64,29 @@ export function movementRoutes(db: Db) {
       stock: fromThousandths(stock),
     });
   });
+
+  router.post(
+    "/products/:id/adjustments",
+    requireAdmin,
+    express.json(),
+    (req, res) => {
+      // Before the id, so that bad input gets 400 whatever the id is.
+      const actualStock = parseActualStock(
+        readBodyField(req.body, "actualStock"),
+      );
+      const comment = parseRequiredComment(readBodyField(req.body, "comment"));
+      const { movement, stock } = recordAdjustment(db, {
+        actualStock,
+        comment,
+        productId: parseProductId(req.params.id),
+        employee: res.locals.employee,
+      });
+      res.status(201).json({
+        movement: toMovementBody(movement),
+        stock: fromThousandths(stock),
+      });
+    },
+  );
 
   return router;
 }

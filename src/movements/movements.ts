@@ -26,6 +26,15 @@ export function parseComment(value: unknown) {
   return comment || null;
 }
 
+/** Like `parseComment`, but refuses an absent or empty comment. */
+export function parseRequiredComment(value: unknown) {
+  const comment = parseComment(value);
+  if (comment === null) {
+    throw validationError("comment is required");
+  }
+  return comment;
+}
+
 export function parseReason(value: unknown) {
   const reason = movements.reason.enumValues.find((name) => name === value);
   if (!reason) {
@@ -78,12 +87,13 @@ export function recordWithdrawal(
   });
 }
 
-/** Here `quantity` is the signed change of the stock, as it is stored. */
+/** A movement to store. `quantity` is the signed change of the stock. */
+type NewMovement = MovementInput & Pick<Movement, "type" | "reason">;
+
 function recordMovement(
   db: Db,
-  input: MovementInput & Pick<Movement, "type" | "reason">,
+  values: NewMovement,
 ): { movement: Movement; stock: number } {
-  const { employee, ...values } = input;
   return db.transaction(
     (tx) => {
       const product = getProduct(tx, values.productId);
@@ -96,16 +106,57 @@ function recordMovement(
           "There is not enough of this product in stock",
         );
       }
-      const movement = tx
-        .insert(movements)
-        .values({ ...values, employeeId: employee.id, createdAt: new Date() })
-        .returning()
-        .get();
-      return { movement: { ...movement, employee }, stock };
+      return { movement: insertMovement(tx, values), stock };
     },
     // Takes the write lock before the product is read.
     { behavior: "immediate" },
   );
+}
+
+/**
+ * Brings the stock to `actualStock`, which is in thousandths and has already
+ * been parsed. Returns the movement and the new stock in thousandths.
+ */
+export function recordAdjustment(
+  db: Db,
+  input: Omit<MovementInput, "quantity" | "comment"> & {
+    actualStock: number;
+    comment: string;
+  },
+): { movement: Movement; stock: number } {
+  const { actualStock, ...values } = input;
+  return db.transaction(
+    (tx) => {
+      const product = getProduct(tx, values.productId);
+      checkQuantitySuitsUnit(actualStock, product.unit, "actualStock");
+      if (actualStock === product.stock) {
+        throw new ApiError(
+          409,
+          "STOCK_UNCHANGED",
+          "The product already has this stock",
+        );
+      }
+      const movement = insertMovement(tx, {
+        ...values,
+        type: "adjustment",
+        quantity: actualStock - product.stock,
+        reason: null,
+      });
+      return { movement, stock: actualStock };
+    },
+    // Takes the write lock before the product is read.
+    { behavior: "immediate" },
+  );
+}
+
+function insertMovement(db: Pick<Db, "insert">, input: NewMovement): Movement {
+  const { employee, ...values } = input;
+  const movement = db
+    .insert(movements)
+    .values({ ...values, employeeId: employee.id, createdAt: new Date() })
+    .returning()
+    .get();
+  return { ...movement, employee };
 }
 
 /**

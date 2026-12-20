@@ -33,6 +33,18 @@ function postWithdrawal(
     .send(body);
 }
 
+function postAdjustment(
+  app: Express,
+  cookie: string,
+  productId: number | string,
+  body?: object,
+) {
+  return request(app)
+    .post(`/products/${productId}/adjustments`)
+    .set("Cookie", cookie)
+    .send(body);
+}
+
 /** `query` is the part of the URL after the question mark. */
 function getMovements(
   app: Express,
@@ -639,4 +651,227 @@ test("a withdrawal without a session responds 401", async () => {
   expect(response.status).toBe(401);
   expect(response.body.error.code).toBe("UNAUTHENTICATED");
   expect(await getStocks(app, admin)).toEqual({ Apples: 1 });
+});
+
+test("an adjustment sets the stock and records the signed difference", async () => {
+  const { app, admin, productId } = await createAppWithProduct("kg");
+  const nailsId = await createProduct(app, admin, {
+    name: "Nails",
+    unit: "pcs",
+  });
+  await postReceipt(app, admin, nailsId, { quantity: 300 });
+  await postReceipt(app, admin, productId, { quantity: 10 });
+
+  const lowered = await postAdjustment(app, admin, productId, {
+    actualStock: 7.5,
+    comment: " Counted on Friday ",
+  });
+  const raised = await postAdjustment(app, admin, productId, {
+    actualStock: 8.755,
+    comment: "Found a box",
+  });
+
+  expect(lowered.status).toBe(201);
+  expect(lowered.body).toEqual({
+    movement: {
+      id: expect.any(Number),
+      type: "adjustment",
+      quantity: -2.5,
+      reason: null,
+      comment: "Counted on Friday",
+      employee: { id: expect.any(Number), username: ADMIN.username },
+      createdAt: expect.any(String),
+    },
+    stock: 7.5,
+  });
+  expect(raised.status).toBe(201);
+  expect(raised.body.movement.quantity).toBe(1.255);
+  expect(raised.body.stock).toBe(8.755);
+  expect(await getStocks(app, admin)).toEqual({ Apples: 8.755, Nails: 300 });
+  const history = await getMovements(app, admin, productId);
+  expect(history.body.movements.slice(0, 2)).toEqual([
+    raised.body.movement,
+    lowered.body.movement,
+  ]);
+});
+
+test.each([
+  ["pcs", 0],
+  ["pcs", 1_000_000],
+  ["kg", 0],
+  ["kg", 1.005],
+  ["l", 4.35],
+  ["m", 999_999.999],
+])("an adjustment in %s accepts the stock %d", async (unit, actualStock) => {
+  const { app, admin, productId } = await createAppWithProduct(unit);
+  await postReceipt(app, admin, productId, { quantity: 7 });
+
+  const response = await postAdjustment(app, admin, productId, {
+    actualStock,
+    comment: "Counted",
+  });
+
+  expect(response.status).toBe(201);
+  expect(response.body.stock).toBe(actualStock);
+  expect(await getStocks(app, admin)).toEqual({ Apples: actualStock });
+});
+
+test("an adjustment accepts a comment of 500 characters", async () => {
+  const { app, admin, productId } = await createAppWithProduct("kg");
+  const comment = "🍏".repeat(500);
+
+  const response = await postAdjustment(app, admin, productId, {
+    actualStock: 1,
+    comment,
+  });
+
+  expect(response.status).toBe(201);
+  expect(response.body.movement.comment).toBe(comment);
+});
+
+test.each([
+  ["no body", "kg", undefined],
+  ["a missing actual stock", "kg", { comment: "Counted" }],
+  ["an actual stock of null", "kg", { actualStock: null, comment: "Counted" }],
+  ["a string", "kg", { actualStock: "5", comment: "Counted" }],
+  ["a negative stock", "kg", { actualStock: -0.001, comment: "Counted" }],
+  [
+    "a stock over 1,000,000",
+    "kg",
+    { actualStock: 1_000_000.001, comment: "Counted" },
+  ],
+  ["4 decimal places", "kg", { actualStock: 1.0005, comment: "Counted" }],
+  ["a fraction of a piece", "pcs", { actualStock: 1.5, comment: "Counted" }],
+  ["a missing comment", "kg", { actualStock: 5 }],
+  ["a comment that is null", "kg", { actualStock: 5, comment: null }],
+  ["an empty comment", "kg", { actualStock: 5, comment: "" }],
+  ["a blank comment", "kg", { actualStock: 5, comment: " \n " }],
+  ["a comment that is not a string", "kg", { actualStock: 5, comment: 5 }],
+  [
+    "a comment of 501 characters",
+    "kg",
+    { actualStock: 5, comment: "x".repeat(501) },
+  ],
+])(
+  "an adjustment with %s responds 400 and records nothing",
+  async (_case, unit, body) => {
+    const { app, admin, productId } = await createAppWithProduct(unit);
+    const receipt = await postReceipt(app, admin, productId, { quantity: 7 });
+
+    const response = await postAdjustment(app, admin, productId, body);
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe("VALIDATION_ERROR");
+    expect(await getStocks(app, admin)).toEqual({ Apples: 7 });
+    const history = await getMovements(app, admin, productId);
+    expect(history.body.movements).toEqual([receipt.body.movement]);
+  },
+);
+
+test("an adjustment to the current stock responds 409 and records nothing", async () => {
+  const { app, admin, productId } = await createAppWithProduct("kg");
+  await postReceipt(app, admin, productId, { quantity: 0.1 });
+  await postReceipt(app, admin, productId, { quantity: 0.2 });
+  const before = await getMovements(app, admin, productId);
+
+  const response = await postAdjustment(app, admin, productId, {
+    actualStock: 0.3,
+    comment: "Counted",
+  });
+
+  expect(response.status).toBe(409);
+  expect(response.body.error.code).toBe("STOCK_UNCHANGED");
+  const after = await getMovements(app, admin, productId);
+  expect(after.body).toEqual(before.body);
+});
+
+test("an adjustment of a product without movements to 0 responds 409", async () => {
+  const { app, admin, productId } = await createAppWithProduct("pcs");
+
+  const response = await postAdjustment(app, admin, productId, {
+    actualStock: 0,
+    comment: "Counted",
+  });
+
+  expect(response.status).toBe(409);
+  expect(response.body.error.code).toBe("STOCK_UNCHANGED");
+  const history = await getMovements(app, admin, productId);
+  expect(history.body.movements).toEqual([]);
+});
+
+test.each([
+  ["valid input", { actualStock: 5, comment: "Counted" }],
+  ["invalid input", { actualStock: -1 }],
+])(
+  "a storekeeper's adjustment with %s responds 403 and records nothing",
+  async (_case, body) => {
+    const { app, admin, storekeeper } = await createAppWithBothRoles();
+    const productId = await createProduct(app, admin, {
+      name: "Apples",
+      unit: "kg",
+    });
+
+    const response = await postAdjustment(app, storekeeper, productId, body);
+
+    expect(response.status).toBe(403);
+    expect(response.body.error.code).toBe("FORBIDDEN");
+    expect(await getStocks(app, admin)).toEqual({ Apples: 0 });
+  },
+);
+
+test("a storekeeper's adjustment with malformed JSON responds 403", async () => {
+  const { app, admin, storekeeper } = await createAppWithBothRoles();
+  const productId = await createProduct(app, admin, {
+    name: "Apples",
+    unit: "kg",
+  });
+
+  const response = await request(app)
+    .post(`/products/${productId}/adjustments`)
+    .set("Cookie", storekeeper)
+    .set("Content-Type", "application/json")
+    .send("{");
+
+  expect(response.status).toBe(403);
+  expect(response.body.error.code).toBe("FORBIDDEN");
+});
+
+test.each(["999", "0", "abc", "1.5"])(
+  "an adjustment for the unknown product %s responds 404",
+  async (id) => {
+    const { app, admin } = await createAppWithProduct("kg");
+
+    const response = await postAdjustment(app, admin, id, {
+      actualStock: 1,
+      comment: "Counted",
+    });
+
+    expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe("PRODUCT_NOT_FOUND");
+  },
+);
+
+test("an invalid actual stock is reported before an unknown product", async () => {
+  const { app, admin } = await createAppWithProduct("kg");
+
+  const response = await postAdjustment(app, admin, "abc", {
+    actualStock: -1,
+    comment: "Counted",
+  });
+
+  expect(response.status).toBe(400);
+  expect(response.body.error.code).toBe("VALIDATION_ERROR");
+});
+
+test("an adjustment without a session responds 401", async () => {
+  const { app, admin, productId } = await createAppWithProduct("kg");
+
+  const response = await postAdjustment(app, "", productId, {
+    actualStock: 1,
+    comment: "Counted",
+  });
+
+  expect(response.status).toBe(401);
+  expect(response.body.error.code).toBe("UNAUTHENTICATED");
+  expect(await getStocks(app, admin)).toEqual({ Apples: 0 });
 });
