@@ -1227,3 +1227,42 @@ test("a correction without a session responds 401", async () => {
   expect(response.body.error.code).toBe("UNAUTHENTICATED");
   expect(await getStocks(app, admin)).toEqual({ Apples: 1 });
 });
+
+test("corrected movements keep their own changes after later movements", async () => {
+  const { app, admin, productId } = await createAppWithProduct("kg");
+  const corrected = [];
+  for (const [recorded, quantity] of [
+    [100, 10],
+    [200, 20],
+  ]) {
+    const receipt = await postReceipt(app, admin, productId, {
+      quantity: recorded,
+    });
+    const { id } = receipt.body.movement;
+    const response = await putQuantity(app, admin, productId, id, { quantity });
+    corrected.push(response.body.movement);
+  }
+  const last = await postReceipt(app, admin, productId, { quantity: 1 });
+
+  const history = await getMovements(app, admin, productId);
+
+  const [first, second] = corrected;
+  expect(first.changes).toEqual([
+    expect.objectContaining({ oldQuantity: 100, newQuantity: 10 }),
+  ]);
+  expect(second.changes).toEqual([
+    expect.objectContaining({ oldQuantity: 200, newQuantity: 20 }),
+  ]);
+  expect(history.body.movements).toEqual([last.body.movement, second, first]);
+});
+
+test("a corrected fraction of a piece is reported before an unknown movement", async () => {
+  const { app, admin, productId } = await createAppWithProduct("pcs");
+
+  const response = await putQuantity(app, admin, productId, 999, {
+    quantity: 1.5,
+  });
+
+  expect(response.status).toBe(400);
+  expect(response.body.error.code).toBe("VALIDATION_ERROR");
+});

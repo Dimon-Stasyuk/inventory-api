@@ -8,7 +8,10 @@ import { checkQuantitySuitsUnit, fromThousandths } from "../quantity.ts";
 
 const MOVEMENTS_PER_PAGE = 50;
 
+/** Who recorded or corrected a movement. */
 type Author = Pick<Employee, "id" | "username">;
+
+const authorColumns = { id: employees.id, username: employees.username };
 
 /** A correction of a movement with the employee who made it. */
 type MovementChange = typeof movementChanges.$inferSelect & {
@@ -58,15 +61,16 @@ export function parseBefore(value: unknown) {
   if (value === undefined) {
     return undefined;
   }
-  if (typeof value !== "string" || !/^[1-9][0-9]*$/.test(value)) {
+  const before = parseMovementId(value);
+  if (before === undefined) {
     throw validationError("before must be the id of a movement");
   }
-  return Number(value);
+  return before;
 }
 
 /**
  * Parses the id of a movement from a URL. Returns undefined for a value that
- * cannot be an id, so that an unknown product is still reported first.
+ * cannot be an id, and the caller decides which error that is.
  */
 export function parseMovementId(value: unknown) {
   return typeof value === "string" && /^[1-9][0-9]*$/.test(value)
@@ -259,7 +263,7 @@ function selectMovements(db: Queryable) {
   return db
     .select({
       ...getTableColumns(movements),
-      employee: { id: employees.id, username: employees.username },
+      employee: authorColumns,
     })
     .from(movements)
     .innerJoin(employees, eq(employees.id, movements.employeeId));
@@ -303,7 +307,7 @@ function listChanges(db: Queryable, movementIds: number[]): MovementChange[] {
   return db
     .select({
       ...getTableColumns(movementChanges),
-      employee: { id: employees.id, username: employees.username },
+      employee: authorColumns,
     })
     .from(movementChanges)
     .innerJoin(employees, eq(employees.id, movementChanges.employeeId))
