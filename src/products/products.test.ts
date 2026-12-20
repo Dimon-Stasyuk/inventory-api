@@ -14,6 +14,28 @@ function postProduct(app: Express, cookie: string, body?: object) {
   return request(app).post("/products").set("Cookie", cookie).send(body);
 }
 
+function patchProduct(
+  app: Express,
+  cookie: string,
+  id: number | string,
+  body?: object,
+) {
+  return request(app).patch(`/products/${id}`).set("Cookie", cookie).send(body);
+}
+
+function postMovement(
+  app: Express,
+  cookie: string,
+  id: number,
+  type: "receipts" | "withdrawals",
+  body: object,
+) {
+  return request(app)
+    .post(`/products/${id}/${type}`)
+    .set("Cookie", cookie)
+    .send(body);
+}
+
 function getProducts(app: Express, cookie: string) {
   return request(app).get("/products").set("Cookie", cookie);
 }
@@ -174,13 +196,230 @@ test("a refused name does not use up a SKU", async () => {
   expect(response.body.product.sku).toBe("P-000002");
 });
 
+test.each([
+  ["the name", { name: "  Green  apples " }, { name: "Green apples" }],
+  ["the unit", { unit: "pcs" }, { unit: "pcs" }],
+  ["both", { name: "Nails", unit: "pcs" }, { name: "Nails", unit: "pcs" }],
+])("an admin changes %s and nothing else", async (_case, body, changed) => {
+  const { app } = await createTestApp();
+  const admin = await logIn(app, ADMIN);
+  const { product } = (await postProduct(app, admin, APPLES)).body;
+  const other = await postProduct(app, admin, { name: "Milk", unit: "l" });
+
+  const response = await patchProduct(app, admin, product.id, body);
+
+  expect(response.status).toBe(200);
+  expect(response.body).toEqual({ product: { ...product, ...changed } });
+  const list = await getProducts(app, admin);
+  expect(list.body.products).toEqual([
+    response.body.product,
+    other.body.product,
+  ]);
+});
+
+test("a SKU that is sent is ignored", async () => {
+  const { app } = await createTestApp();
+  const admin = await logIn(app, ADMIN);
+  const { product } = (await postProduct(app, admin, APPLES)).body;
+
+  const response = await patchProduct(app, admin, product.id, {
+    name: "Pears",
+    sku: "P-000099",
+  });
+
+  expect(response.status).toBe(200);
+  expect(response.body.product).toEqual({ ...product, name: "Pears" });
+});
+
+test.each([
+  ["no body", undefined],
+  ["neither field", { sku: "P-000099" }],
+  ["an empty name", { name: " ", unit: "pcs" }],
+  ["a null name", { name: null, unit: "pcs" }],
+  ["a name of 201 characters", { name: "x".repeat(201) }],
+  ["an unknown unit", { name: "Pears", unit: "g" }],
+  ["a null unit", { name: "Pears", unit: null }],
+])(
+  "editing a product with %s responds 400 and changes nothing",
+  async (_case, body) => {
+    const { app } = await createTestApp();
+    const admin = await logIn(app, ADMIN);
+    const { product } = (await postProduct(app, admin, APPLES)).body;
+
+    const response = await patchProduct(app, admin, product.id, body);
+    const unknown = await patchProduct(app, admin, 999, body);
+
+    for (const { status, body } of [response, unknown]) {
+      expect(status).toBe(400);
+      expect(body.error.code).toBe("VALIDATION_ERROR");
+    }
+    const list = await getProducts(app, admin);
+    expect(list.body.products).toEqual([product]);
+  },
+);
+
+test.each([
+  ["valid input", { name: "Pears" }],
+  ["invalid input", { name: "" }],
+])(
+  "a storekeeper who edits a product with %s gets 403",
+  async (_case, body) => {
+    const { app, admin, storekeeper } = await createAppWithBothRoles();
+    const { product } = (await postProduct(app, admin, APPLES)).body;
+
+    const response = await patchProduct(app, storekeeper, product.id, body);
+
+    expect(response.status).toBe(403);
+    expect(response.body.error.code).toBe("FORBIDDEN");
+    const list = await getProducts(app, admin);
+    expect(list.body.products).toEqual([product]);
+  },
+);
+
+test.each(["999", "abc", "0"])(
+  "editing the unknown product %s responds 404",
+  async (id) => {
+    const { app } = await createTestApp();
+    const admin = await logIn(app, ADMIN);
+
+    const response = await patchProduct(app, admin, id, { name: "Pears" });
+
+    expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe("PRODUCT_NOT_FOUND");
+  },
+);
+
+test.each([
+  ["the same name", "Зелені яблука"],
+  ["another letter case and extra spaces", " ЗЕЛЕНІ  яблука "],
+])(
+  "renaming to a name that another product has responds 409 for %s",
+  async (_case, name) => {
+    const { app } = await createTestApp();
+    const admin = await logIn(app, ADMIN);
+    await postProduct(app, admin, { name: "Зелені яблука", unit: "kg" });
+    const { product } = (await postProduct(app, admin, APPLES)).body;
+    const before = await getProducts(app, admin);
+
+    // With a valid new unit, which must not be saved either.
+    const response = await patchProduct(app, admin, product.id, {
+      name,
+      unit: "pcs",
+    });
+
+    expect(response.status).toBe(409);
+    expect(response.body).toEqual({
+      error: {
+        code: "PRODUCT_NAME_TAKEN",
+        message: "This product name is taken",
+      },
+    });
+    const after = await getProducts(app, admin);
+    expect(after.body).toEqual(before.body);
+  },
+);
+
+test.each(["Зелені яблука", "ЗЕЛЕНІ Яблука"])(
+  "a product's own name can be sent as %s",
+  async (name) => {
+    const { app } = await createTestApp();
+    const admin = await logIn(app, ADMIN);
+    const created = await postProduct(app, admin, {
+      name: "Зелені яблука",
+      unit: "kg",
+    });
+    const { product } = created.body;
+
+    const response = await patchProduct(app, admin, product.id, { name });
+
+    expect(response.status).toBe(200);
+    expect(response.body.product).toEqual({ ...product, name });
+  },
+);
+
+test("renaming a product frees its old name and takes the new one", async () => {
+  const { app } = await createTestApp();
+  const admin = await logIn(app, ADMIN);
+  const { product } = (await postProduct(app, admin, APPLES)).body;
+
+  await patchProduct(app, admin, product.id, { name: "Pears" });
+
+  const taken = await postProduct(app, admin, { ...APPLES, name: "PEARS" });
+  expect(taken.status).toBe(409);
+  const freed = await postProduct(app, admin, APPLES);
+  expect(freed.status).toBe(201);
+});
+
+test("the unit of a product with movements is locked, even with no stock", async () => {
+  const { app } = await createTestApp();
+  const admin = await logIn(app, ADMIN);
+  const { product } = (await postProduct(app, admin, APPLES)).body;
+  await postMovement(app, admin, product.id, "receipts", { quantity: 5 });
+  await postMovement(app, admin, product.id, "withdrawals", {
+    quantity: 5,
+    reason: "sale",
+  });
+
+  const response = await patchProduct(app, admin, product.id, {
+    name: "Pears",
+    unit: "pcs",
+  });
+
+  expect(response.status).toBe(409);
+  expect(response.body.error.code).toBe("UNIT_LOCKED");
+  const list = await getProducts(app, admin);
+  expect(list.body.products).toEqual([product]);
+});
+
+test("a product with movements is renamed, also with its current unit", async () => {
+  const { app } = await createTestApp();
+  const admin = await logIn(app, ADMIN);
+  const { product } = (await postProduct(app, admin, APPLES)).body;
+  await postMovement(app, admin, product.id, "receipts", { quantity: 2.5 });
+
+  const renamed = await patchProduct(app, admin, product.id, { name: "Pears" });
+  const withUnit = await patchProduct(app, admin, product.id, {
+    name: "Plums",
+    unit: "kg",
+  });
+
+  expect(renamed.status).toBe(200);
+  expect(renamed.body.product).toEqual({
+    ...product,
+    name: "Pears",
+    stock: 2.5,
+  });
+  expect(withUnit.status).toBe(200);
+  expect(withUnit.body.product).toEqual({
+    ...product,
+    name: "Plums",
+    stock: 2.5,
+  });
+});
+
+test("movements of another product do not lock the unit", async () => {
+  const { app } = await createTestApp();
+  const admin = await logIn(app, ADMIN);
+  const { product } = (await postProduct(app, admin, APPLES)).body;
+  const other = await postProduct(app, admin, { name: "Milk", unit: "l" });
+  await postMovement(app, admin, other.body.product.id, "receipts", {
+    quantity: 5,
+  });
+
+  const response = await patchProduct(app, admin, product.id, { unit: "pcs" });
+
+  expect(response.status).toBe(200);
+  expect(response.body.product.unit).toBe("pcs");
+});
+
 test("products without a session respond 401", async () => {
   const { app } = await createTestApp();
 
   const list = await request(app).get("/products");
   const create = await request(app).post("/products").send(APPLES);
+  const edit = await request(app).patch("/products/1").send(APPLES);
 
-  for (const response of [list, create]) {
+  for (const response of [list, create, edit]) {
     expect(response.status).toBe(401);
     expect(response.body.error.code).toBe("UNAUTHENTICATED");
   }

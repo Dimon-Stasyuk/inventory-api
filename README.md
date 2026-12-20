@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory tracking API for a small shop. Employees can sign in and out, create and list products, record receipts and withdrawals of goods, and see the movement history of a product. An admin can also create and list employees, set their passwords, and deactivate and activate them.
+Inventory tracking API for a small shop. Employees can sign in and out, create and list products, record receipts and withdrawals of goods, and see the movement history of a product. An admin can also edit products, create and list employees, set their passwords, and deactivate and activate them.
 
 Stack: TypeScript, Express, Drizzle ORM, SQLite.
 
@@ -87,10 +87,11 @@ Deactivating an employee ends all their sessions immediately, and a login then r
 
 ## Products
 
-| Endpoint         | Access       | Request        | Success         |
-| ---------------- | ------------ | -------------- | --------------- |
-| `GET /products`  | any employee | none           | 200, `products` |
-| `POST /products` | any employee | `name`, `unit` | 201, `product`  |
+| Endpoint              | Access       | Request                | Success         |
+| --------------------- | ------------ | ---------------------- | --------------- |
+| `GET /products`       | any employee | none                   | 200, `products` |
+| `POST /products`      | any employee | `name`, `unit`         | 201, `product`  |
+| `PATCH /products/:id` | admin        | `name`, `unit` or both | 200, `product`  |
 
 A `product` has `id`, `sku`, `name`, `unit` and `stock`, the quantity that the shop has now. `stock` is 0 until the first [movement](#stock-movements). `products` is an array of all products in the order they were created.
 
@@ -98,6 +99,12 @@ A `product` has `id`, `sku`, `name`, `unit` and `stock`, the quantity that the s
 - A name has 1-200 characters in any script. Outer spaces are removed, and repeated spaces are reduced to one.
 - Names that differ only in letter case or extra spaces are the same name, so the second one is refused.
 - A unit is `pcs` (pieces), `kg` (kilograms), `l` (litres) or `m` (metres).
+
+`PATCH /products/:id` changes the fields that are sent and leaves the others unchanged. At least one of them is required, and they follow the same rules as for a new product.
+
+- The name can be changed at any time, but not to the name of another product. Changing only the letter case of the product's own name is allowed.
+- The unit can be changed only while the product has no movements. After that, a different unit gets 409 `UNIT_LOCKED`, even when the stock is 0. Sending the current unit is allowed.
+- A refused request changes nothing, also when only one of the two fields is refused.
 
 ## Stock movements
 
@@ -159,6 +166,7 @@ Error responses have this format, except for `/health`:
 | 409    | `USERNAME_TAKEN`         | The username already exists, also on a deactivated employee      |
 | 409    | `CANNOT_DEACTIVATE_SELF` | An admin tries to deactivate themselves                          |
 | 409    | `PRODUCT_NAME_TAKEN`     | Another product has this name                                    |
+| 409    | `UNIT_LOCKED`            | The unit of a product with movements would change                |
 | 409    | `INSUFFICIENT_STOCK`     | A withdrawal is larger than the stock                            |
 | 429    | `TOO_MANY_ATTEMPTS`      | Login for this username is temporarily refused                   |
 | 500    | `INTERNAL_ERROR`         | Unexpected failure                                               |

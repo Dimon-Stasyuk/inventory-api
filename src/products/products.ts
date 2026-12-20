@@ -1,4 +1,4 @@
-import { eq, getTableColumns, sql } from "drizzle-orm";
+import { and, eq, getTableColumns, ne, sql } from "drizzle-orm";
 import type { Db, Queryable } from "../db/client.ts";
 import { movements, products } from "../db/schema.ts";
 import { ApiError, validationError } from "../errors.ts";
@@ -41,6 +41,10 @@ function productNotFound() {
   return new ApiError(404, "PRODUCT_NOT_FOUND", "There is no such product");
 }
 
+function productNameTaken() {
+  return new ApiError(409, "PRODUCT_NAME_TAKEN", "This product name is taken");
+}
+
 /** Not done in SQL: SQLite changes the case of Latin letters only. */
 function normalizeProductName(name: string) {
   return name.toLowerCase();
@@ -63,7 +67,7 @@ export function createProduct(
     .returning()
     .get();
   if (!product) {
-    throw new ApiError(409, "PRODUCT_NAME_TAKEN", "This product name is taken");
+    throw productNameTaken();
   }
   return { ...product, stock: 0 };
 }
@@ -91,6 +95,74 @@ export function getProduct(db: Queryable, id: number): Product {
     throw productNotFound();
   }
   return product;
+}
+
+/**
+ * Takes a name and unit that have already been parsed, at least one of them.
+ * One that is undefined stays unchanged.
+ */
+export function updateProduct(
+  db: Db,
+  id: number,
+  input: { name?: string; unit?: Product["unit"] },
+): Product {
+  const { name, unit } = input;
+  const normalizedName =
+    name === undefined ? undefined : normalizeProductName(name);
+  return db.transaction(
+    (tx) => {
+      const product = getProduct(tx, id);
+      if (
+        normalizedName !== undefined &&
+        isNameOfAnotherProduct(tx, id, normalizedName)
+      ) {
+        throw productNameTaken();
+      }
+      if (unit !== undefined && unit !== product.unit && hasMovements(tx, id)) {
+        throw new ApiError(
+          409,
+          "UNIT_LOCKED",
+          "The unit of a product with movements cannot change",
+        );
+      }
+      const updated = tx
+        .update(products)
+        // Drizzle leaves out the columns that are undefined.
+        .set({ name, normalizedName, unit })
+        .where(eq(products.id, id))
+        .returning()
+        .get();
+      return { ...updated, stock: product.stock };
+    },
+    // Takes the write lock before the product is read.
+    { behavior: "immediate" },
+  );
+}
+
+function isNameOfAnotherProduct(
+  db: Queryable,
+  id: number,
+  normalizedName: string,
+) {
+  const other = db
+    .select({ id: products.id })
+    .from(products)
+    .where(
+      and(eq(products.normalizedName, normalizedName), ne(products.id, id)),
+    )
+    .get();
+  return other !== undefined;
+}
+
+/** Not the same as having stock: movements can add up to zero. */
+function hasMovements(db: Queryable, productId: number) {
+  const movement = db
+    .select({ id: movements.id })
+    .from(movements)
+    .where(eq(movements.productId, productId))
+    .limit(1)
+    .get();
+  return movement !== undefined;
 }
 
 /** The product as responses show it. */
