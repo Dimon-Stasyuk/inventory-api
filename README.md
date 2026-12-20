@@ -62,8 +62,8 @@ Only `GET /health` and `POST /auth/login` work without a session. Everything els
 
 Every employee has one role:
 
-- **Admin** (`admin`): manages the other employees, and can do everything a storekeeper can.
-- **Storekeeper** (`storekeeper`): works with the stock, and does not manage employees.
+- **Admin** (`admin`): manages the other employees, edits products, and can do everything a storekeeper can.
+- **Storekeeper** (`storekeeper`): works with the stock, and does not manage employees or edit products.
 
 Endpoints are available to both roles by default. To make one admin-only, put `requireAdmin` in its route definition, before the body parser. A storekeeper then gets 403, whatever the input is.
 
