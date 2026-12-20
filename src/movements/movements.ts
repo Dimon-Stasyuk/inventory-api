@@ -3,7 +3,7 @@ import type { Db, Queryable } from "../db/client.ts";
 import { employees, movementChanges, movements } from "../db/schema.ts";
 import type { Employee } from "../employees/employees.ts";
 import { ApiError, validationError } from "../errors.ts";
-import { getProduct } from "../products/products.ts";
+import { getProduct, type Product } from "../products/products.ts";
 import { checkQuantitySuitsUnit, fromThousandths } from "../quantity.ts";
 
 const MOVEMENTS_PER_PAGE = 50;
@@ -120,6 +120,7 @@ function recordMovement(
     (tx) => {
       const product = getProduct(tx, values.productId);
       checkQuantitySuitsUnit(values.quantity, product.unit);
+      checkProductIsActive(product);
       const stock = product.stock + values.quantity;
       if (stock < 0) {
         throw insufficientStock();
@@ -147,6 +148,7 @@ export function recordAdjustment(
     (tx) => {
       const product = getProduct(tx, values.productId);
       checkQuantitySuitsUnit(actualStock, product.unit, "actualStock");
+      checkProductIsActive(product);
       if (actualStock === product.stock) {
         throw new ApiError(
           409,
@@ -165,6 +167,16 @@ export function recordAdjustment(
     // Takes the write lock before the product is read.
     { behavior: "immediate" },
   );
+}
+
+function checkProductIsActive(product: Product) {
+  if (product.deactivatedAt !== null) {
+    throw new ApiError(
+      409,
+      "PRODUCT_DEACTIVATED",
+      "A deactivated product takes no movements or corrections",
+    );
+  }
 }
 
 function insufficientStock() {
@@ -206,6 +218,7 @@ export function correctQuantity(
       const product = getProduct(tx, productId);
       checkQuantitySuitsUnit(quantity, product.unit);
       const movement = getMovement(tx, productId, movementId);
+      checkProductIsActive(product);
       // Before the latest check: a later movement is not why it is refused.
       if (movement.type === "adjustment") {
         throw new ApiError(

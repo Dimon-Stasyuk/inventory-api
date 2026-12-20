@@ -58,6 +58,17 @@ function putQuantity(
     .send(body);
 }
 
+function setProductStatus(
+  app: Express,
+  cookie: string,
+  productId: number,
+  action: "deactivate" | "activate",
+) {
+  return request(app)
+    .post(`/products/${productId}/${action}`)
+    .set("Cookie", cookie);
+}
+
 /** `query` is the part of the URL after the question mark. */
 function getMovements(
   app: Express,
@@ -100,6 +111,25 @@ async function createAppWithProduct(unit: string) {
   const admin = await logIn(app, ADMIN);
   const productId = await createProduct(app, admin, { name: "Apples", unit });
   return { app, admin, productId };
+}
+
+/**
+ * An app with a deactivated product that has a receipt and a withdrawal of 5.
+ * `movements` is its history.
+ */
+async function createAppWithDeactivatedProduct() {
+  const { app, admin, productId } = await createAppWithProduct("kg");
+  const receipt = await postReceipt(app, admin, productId, { quantity: 5 });
+  const withdrawal = await postWithdrawal(app, admin, productId, {
+    quantity: 5,
+    reason: "sale",
+  });
+  const response = await setProductStatus(app, admin, productId, "deactivate");
+  if (response.status !== 200) {
+    throw new Error(`Deactivation failed with status ${response.status}`);
+  }
+  const movements = [withdrawal.body.movement, receipt.body.movement];
+  return { app, admin, productId, movements };
 }
 
 test("both roles record receipts, which add up to the stock", async () => {
@@ -1265,4 +1295,101 @@ test("a corrected fraction of a piece is reported before an unknown movement", a
 
   expect(response.status).toBe(400);
   expect(response.body.error.code).toBe("VALIDATION_ERROR");
+});
+
+test.each([
+  [
+    "receipt",
+    (app: Express, cookie: string, productId: number) =>
+      postReceipt(app, cookie, productId, { quantity: 1 }),
+  ],
+  [
+    "withdrawal",
+    (app: Express, cookie: string, productId: number) =>
+      postWithdrawal(app, cookie, productId, { quantity: 1, reason: "sale" }),
+  ],
+  [
+    "adjustment",
+    (app: Express, cookie: string, productId: number) =>
+      postAdjustment(app, cookie, productId, {
+        actualStock: 1,
+        comment: "Found a box",
+      }),
+  ],
+  [
+    "adjustment to the current stock",
+    (app: Express, cookie: string, productId: number) =>
+      postAdjustment(app, cookie, productId, {
+        actualStock: 0,
+        comment: "Counted",
+      }),
+  ],
+  [
+    "correction",
+    (app: Express, cookie: string, productId: number, latestId: number) =>
+      putQuantity(app, cookie, productId, latestId, { quantity: 4 }),
+  ],
+  [
+    "correction to the current quantity",
+    (app: Express, cookie: string, productId: number, latestId: number) =>
+      putQuantity(app, cookie, productId, latestId, { quantity: 5 }),
+  ],
+])(
+  "a deactivated product refuses a %s with 409 and nothing changes",
+  async (_case, send) => {
+    const { app, admin, productId, movements } =
+      await createAppWithDeactivatedProduct();
+
+    const response = await send(app, admin, productId, movements[0].id);
+
+    expect(response.status).toBe(409);
+    expect(response.body.error.code).toBe("PRODUCT_DEACTIVATED");
+    expect(await getStocks(app, admin)).toEqual({ Apples: 0 });
+    const history = await getMovements(app, admin, productId);
+    expect(history.status).toBe(200);
+    expect(history.body.movements).toEqual(movements);
+  },
+);
+
+test("a product takes movements again after activation", async () => {
+  const { app, admin, productId, movements } =
+    await createAppWithDeactivatedProduct();
+  await setProductStatus(app, admin, productId, "activate");
+
+  const corrected = await putQuantity(app, admin, productId, movements[0].id, {
+    quantity: 4,
+  });
+  const receipt = await postReceipt(app, admin, productId, { quantity: 3 });
+  const withdrawal = await postWithdrawal(app, admin, productId, {
+    quantity: 2,
+    reason: "sale",
+  });
+  const adjustment = await postAdjustment(app, admin, productId, {
+    actualStock: 7,
+    comment: "Found a box",
+  });
+
+  expect(corrected.body.stock).toBe(1);
+  expect(receipt.body.stock).toBe(4);
+  expect(withdrawal.body.stock).toBe(2);
+  expect(adjustment.body.stock).toBe(7);
+  const history = await getMovements(app, admin, productId);
+  expect(history.body.movements).toEqual([
+    adjustment.body.movement,
+    withdrawal.body.movement,
+    receipt.body.movement,
+    corrected.body.movement,
+    movements[1],
+  ]);
+});
+
+test("an unknown movement is reported before a deactivated product", async () => {
+  const { app, admin, productId } = await createAppWithDeactivatedProduct();
+
+  const response = await putQuantity(app, admin, productId, 999, {
+    quantity: 4,
+  });
+
+  expect(response.status).toBe(404);
+  expect(response.body.error.code).toBe("MOVEMENT_NOT_FOUND");
 });

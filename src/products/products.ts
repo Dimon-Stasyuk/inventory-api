@@ -139,6 +139,53 @@ export function updateProduct(
   );
 }
 
+/** Only a product with no stock. Its name stays taken. */
+export function deactivateProduct(db: Db, id: number): Product {
+  return db.transaction(
+    (tx) => {
+      const product = getProduct(tx, id);
+      if (product.deactivatedAt !== null) {
+        // Keeps the original time.
+        return product;
+      }
+      if (product.stock !== 0) {
+        throw new ApiError(
+          409,
+          "PRODUCT_HAS_STOCK",
+          "A product with stock cannot be deactivated",
+        );
+      }
+      const updated = tx
+        .update(products)
+        .set({ deactivatedAt: new Date() })
+        .where(eq(products.id, id))
+        .returning()
+        .get();
+      return { ...updated, stock: product.stock };
+    },
+    // Takes the write lock before the product is read.
+    { behavior: "immediate" },
+  );
+}
+
+/** The product takes movements again. Its history is as it was. */
+export function activateProduct(db: Db, id: number): Product {
+  return db.transaction(
+    (tx) => {
+      const product = getProduct(tx, id);
+      const updated = tx
+        .update(products)
+        .set({ deactivatedAt: null })
+        .where(eq(products.id, id))
+        .returning()
+        .get();
+      return { ...updated, stock: product.stock };
+    },
+    // Takes the write lock before the product is read.
+    { behavior: "immediate" },
+  );
+}
+
 function isNameOfAnotherProduct(
   db: Queryable,
   id: number,
@@ -166,12 +213,14 @@ function hasMovements(db: Queryable, productId: number) {
 }
 
 /** The product as responses show it. */
-export function toProductBody({ id, name, unit, stock }: Product) {
+export function toProductBody(product: Product) {
+  const { id, name, unit, stock, deactivatedAt } = product;
   return {
     id,
     sku: `P-${String(id).padStart(6, "0")}`,
     name,
     unit,
     stock: fromThousandths(stock),
+    active: deactivatedAt === null,
   };
 }

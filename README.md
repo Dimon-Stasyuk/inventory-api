@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory tracking API for a small shop. Employees can sign in and out, create and list products, record receipts and withdrawals of goods, and see the movement history of a product. An admin can also edit products, adjust the stock to a counted quantity, correct the latest movement of a product, create and list employees, set their passwords, and deactivate and activate them.
+Inventory tracking API for a small shop. Employees can sign in and out, create and list products, record receipts and withdrawals of goods, and see the movement history of a product. An admin can also edit, deactivate and activate products, adjust the stock to a counted quantity, correct the latest movement of a product, create and list employees, set their passwords, and deactivate and activate them.
 
 Stack: TypeScript, Express, Drizzle ORM, SQLite.
 
@@ -62,8 +62,8 @@ Only `GET /health` and `POST /auth/login` work without a session. Everything els
 
 Every employee has one role:
 
-- **Admin** (`admin`): manages the other employees, edits products, records adjustments, corrects movements, and can do everything a storekeeper can.
-- **Storekeeper** (`storekeeper`): works with the stock, and does not manage employees, edit products, record adjustments or correct movements.
+- **Admin** (`admin`): manages the other employees, edits, deactivates and activates products, records adjustments, corrects movements, and can do everything a storekeeper can.
+- **Storekeeper** (`storekeeper`): works with the stock, and does not manage employees, edit, deactivate or activate products, record adjustments or correct movements.
 
 Endpoints are available to both roles by default. To make one admin-only, put `requireAdmin` in its route definition, before the body parser. A storekeeper then gets 403, whatever the input is.
 
@@ -87,13 +87,15 @@ Deactivating an employee ends all their sessions immediately, and a login then r
 
 ## Products
 
-| Endpoint              | Access       | Request                | Success         |
-| --------------------- | ------------ | ---------------------- | --------------- |
-| `GET /products`       | any employee | none                   | 200, `products` |
-| `POST /products`      | any employee | `name`, `unit`         | 201, `product`  |
-| `PATCH /products/:id` | admin        | `name`, `unit` or both | 200, `product`  |
+| Endpoint                        | Access       | Request                | Success         |
+| ------------------------------- | ------------ | ---------------------- | --------------- |
+| `GET /products`                 | any employee | none                   | 200, `products` |
+| `POST /products`                | any employee | `name`, `unit`         | 201, `product`  |
+| `PATCH /products/:id`           | admin        | `name`, `unit` or both | 200, `product`  |
+| `POST /products/:id/deactivate` | admin        | none                   | 200, `product`  |
+| `POST /products/:id/activate`   | admin        | none                   | 200, `product`  |
 
-A `product` has `id`, `sku`, `name`, `unit` and `stock`, the quantity that the shop has now. `stock` is 0 until the first [movement](#stock-movements). `products` is an array of all products in the order they were created.
+A `product` has `id`, `sku`, `name`, `unit`, `stock`, the quantity that the shop has now, and the boolean `active`. `stock` is 0 until the first [movement](#stock-movements). `products` is an array of all products, including deactivated ones, in the order they were created.
 
 - The system assigns the SKU: `P-` and the product id padded to six digits, for example `P-000001`. It never changes and is never reused.
 - A name has 1-200 characters in any script. Outer spaces are removed, and repeated spaces are reduced to one.
@@ -105,6 +107,13 @@ A `product` has `id`, `sku`, `name`, `unit` and `stock`, the quantity that the s
 - The name can be changed at any time, but not to the name of another product. Changing only the letter case of the product's own name is allowed.
 - The unit can be changed only while the product has no movements. After that, a different unit gets 409 `UNIT_LOCKED`, even when the stock is 0. Sending the current unit is allowed.
 - A refused request changes nothing, also when only one of the two fields is refused.
+
+An admin deactivates a product that the shop no longer keeps, and can activate it again.
+
+- Only a product with a stock of 0 can be deactivated. Otherwise the request gets 409 `PRODUCT_HAS_STOCK`.
+- A deactivated product takes no receipts, withdrawals, adjustments or corrections: they get 409 `PRODUCT_DEACTIVATED` and change nothing. After activation it takes them again.
+- Its history can still be read, its name can still be changed, and the name stays taken.
+- Both actions succeed and change nothing when the product already has that status.
 
 ## Stock movements
 
@@ -188,8 +197,10 @@ Error responses have this format, except for `/health`:
 | 404    | `MOVEMENT_NOT_FOUND`      | This product has no movement with this id                        |
 | 409    | `USERNAME_TAKEN`          | The username already exists, also on a deactivated employee      |
 | 409    | `CANNOT_DEACTIVATE_SELF`  | An admin tries to deactivate themselves                          |
-| 409    | `PRODUCT_NAME_TAKEN`      | Another product has this name                                    |
+| 409    | `PRODUCT_NAME_TAKEN`      | Another product has this name, also a deactivated one            |
 | 409    | `UNIT_LOCKED`             | The unit of a product with movements would change                |
+| 409    | `PRODUCT_HAS_STOCK`       | A product with stock would be deactivated                        |
+| 409    | `PRODUCT_DEACTIVATED`     | A movement or correction for a deactivated product               |
 | 409    | `INSUFFICIENT_STOCK`      | A new or corrected withdrawal is larger than the stock before it |
 | 409    | `MOVEMENT_NOT_LATEST`     | The corrected movement is not the latest of its product          |
 | 409    | `ADJUSTMENT_NOT_EDITABLE` | An adjustment would be corrected                                 |

@@ -4,7 +4,9 @@ import type { Db } from "../db/client.ts";
 import { validationError } from "../errors.ts";
 import { readBodyField } from "../request-body.ts";
 import {
+  activateProduct,
   createProduct,
+  deactivateProduct,
   listProducts,
   parseProductId,
   parseProductName,
@@ -40,6 +42,16 @@ export function productRoutes(db: Db) {
       unit: unit === undefined ? undefined : parseUnit(unit),
     };
     const product = updateProduct(db, parseProductId(req.params.id), input);
+    res.json({ product: toProductBody(product) });
+  });
+
+  router.post("/products/:id/deactivate", requireAdmin, (req, res) => {
+    const product = deactivateProduct(db, parseProductId(req.params.id));
+    res.json({ product: toProductBody(product) });
+  });
+
+  router.post("/products/:id/activate", requireAdmin, (req, res) => {
+    const product = activateProduct(db, parseProductId(req.params.id));
     res.json({ product: toProductBody(product) });
   });
 
